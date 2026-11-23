@@ -28,7 +28,7 @@ const DOWNLOAD_URL = 'https://github.com/alibu44/download-manager/releases/lates
   } else if (!r.paired) {
     hint('Download Manager penceresinde bu eklentiye izin vermeniz gerekiyor (bir kez sorulur).');
   } else {
-    hint('Tarayıcıda başlayan indirmeler önce uygulamada onayınıza sunulur. Videoların üzerinde "Bu videoyu indir" düğmesi çıkar.');
+    hint('Tarayıcıda başlayan indirmeler önce uygulamada onayınıza sunulur. Videoların üzerinde "Bu videoyu indir" düğmesi çıkar; magnet bağlantıları ve .torrent dosyaları da yakalanır.');
   }
 
   const media = (await send({ type: 'media', tabId: tab?.id })).data || [];
@@ -38,6 +38,36 @@ const DOWNLOAD_URL = 'https://github.com/alibu44/download-manager/releases/lates
     const res = await send({ type: 'grab', item: media[b.dataset.i], tab: { url: tab.url, title: tab.title } });
     hint(res.ok ? 'İndirme başladı.' : 'Hata: ' + res.error);
   }));
+
+  // Magnet links on the page (fails on chrome:// pages and the like: then the section just stays hidden).
+  try {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const seen = new Set(), out = [];
+        for (const a of document.querySelectorAll('a[href^="magnet:" i]')) {
+          if (seen.has(a.href)) continue;
+          seen.add(a.href);
+          let name = (a.textContent || '').trim().replace(/\s+/g, ' ');
+          if (!name) {
+            const dn = (a.href.match(/[?&]dn=([^&]+)/i) || [])[1];
+            try { name = dn ? decodeURIComponent(dn.replace(/\+/g, ' ')) : ''; } catch { name = dn || ''; }
+          }
+          if (!name) name = (a.href.match(/btih:([^&]+)/i) || [])[1] || a.href.slice(0, 60);
+          out.push({ url: a.href, name: name.slice(0, 120) });
+          if (out.length >= 50) break;
+        }
+        return out;
+      },
+    });
+    const torrents = res?.result || [];
+    $('torrentHead').hidden = !torrents.length;
+    $('torrents').innerHTML = torrents.map((t, i) => `<button data-i="${i}" title="${esc(t.url)}"><span>${esc(t.name)}</span></button>`).join('');
+    $('torrents').querySelectorAll('button').forEach((b) => b.addEventListener('click', async () => {
+      const a = await send({ type: 'magnet', url: torrents[b.dataset.i].url, referer: tab.url || '' });
+      hint(a.ok ? 'Torrent uygulamaya gönderildi.' : 'Hata: ' + a.error);
+    }));
+  } catch { $('torrentHead').hidden = true; $('torrents').innerHTML = ''; }
 
   $('page').addEventListener('click', async () => {
     hint('Video kaliteleri alınıyor…');

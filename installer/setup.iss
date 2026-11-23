@@ -1,6 +1,6 @@
 ﻿; Inno Setup script: ISCC.exe installer\setup.iss  (run from the project root after `cargo build --release`)
 #define AppName "Download Manager"
-#define AppVersion "2.3.0"
+#define AppVersion "2.4.0"
 #define AppExe "DownloadManager.exe"
 
 [Setup]
@@ -31,7 +31,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "autostart"; Description: "Windows aÃ§Ä±lÄ±ÅŸÄ±nda baÅŸlat (sistem tepsisinde)"; GroupDescription: "BaÅŸlangÄ±Ã§:"
+Name: "autostart"; Description: "Windows açılışında başlat (sistem tepsisinde)"; GroupDescription: "Başlangıç:"
 
 [Files]
 Source: "dist\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
@@ -50,7 +50,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\KURULUM.txt"; Description: "TarayÄ±cÄ± eklentisi kurulum adÄ±mlarÄ±nÄ± gÃ¶ster"; Flags: shellexec postinstall skipifsilent
+Filename: "{app}\KURULUM.txt"; Description: "Tarayıcı eklentisi kurulum adımlarını göster"; Flags: shellexec postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM {#AppExe} /F"; Flags: runhidden; RunOnceId: "StopApp"
@@ -64,5 +64,23 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM {#AppExe} /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(500);
   Result := '';
+end;
+
+// The app registers itself for magnet: links and .torrent files at run time (HKCU); undo that.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Cmd, Def: String;
+begin
+  if CurUninstallStep <> usUninstall then Exit;
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\DownloadManager.Torrent');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\DownloadManager.Magnet');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\DownloadManager');
+  RegDeleteValue(HKCU, 'Software\RegisteredApplications', 'DownloadManager');
+  RegDeleteValue(HKCU, 'Software\Classes\.torrent\OpenWithProgids', 'DownloadManager.Torrent');
+  RegDeleteValue(HKCU, 'Software\Classes\magnet\OpenWithProgids', 'DownloadManager.Magnet');
+  if RegQueryStringValue(HKCU, 'Software\Classes\.torrent', '', Def) and (Def = 'DownloadManager.Torrent') then
+    RegDeleteValue(HKCU, 'Software\Classes\.torrent', '');
+  if RegQueryStringValue(HKCU, 'Software\Classes\magnet\shell\open\command', '', Cmd) and (Pos(LowerCase('{#AppExe}'), LowerCase(Cmd)) > 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\magnet');
 end;
 

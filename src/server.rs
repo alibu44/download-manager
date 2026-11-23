@@ -73,6 +73,7 @@ async fn api_get(State(st): State<AppState>, Path(name): Path<String>, h: Header
         "settings" => reply(StatusCode::OK, json!(st.manager.settings())),
         "pairing" => reply(StatusCode::OK, json!({ "origin": *st.pending_pair.lock().unwrap() })),
         "theme" => reply(StatusCode::OK, crate::sys::theme()),
+        "torrentstatus" => reply(StatusCode::OK, st.manager.torrent_status()),
         _ => reply(StatusCode::NOT_FOUND, json!({ "error": "not found" })),
     }
 }
@@ -97,7 +98,8 @@ async fn api_post(State(st): State<AppState>, Path(name): Path<String>, h: Heade
     // These decide what gets downloaded where, so only the app's own window may call them:
     // an extension must not be able to approve its own downloads or pairing.
     if who != Caller::App && matches!(name.as_str(), "confirm" | "pairok" | "settings" | "choosefolder" | "quit" | "open" | "openwith"
-        | "properties" | "rename" | "move" | "organize" | "redownload" | "opendata" | "opencat" | "remove" | "removecompleted") {
+        | "properties" | "rename" | "move" | "organize" | "redownload" | "opendata" | "opencat" | "remove" | "removecompleted"
+        | "torrentinfo" | "torrentconfirm" | "torrentfiles" | "torrenttrackers" | "torrentoptions") {
         return reply(StatusCode::FORBIDDEN, json!({ "error": "forbidden" }));
     }
     let mut b: Value = if body.is_empty() { json!({}) } else {
@@ -107,7 +109,7 @@ async fn api_post(State(st): State<AppState>, Path(name): Path<String>, h: Heade
         }
     };
     // Nothing a browser hands over starts without the confirmation dialog, whatever the extension sent.
-    if who == Caller::Extension && name == "add" && b["format"].is_null() {
+    if who == Caller::Extension && ((name == "add" && b["format"].is_null()) || name == "torrentadd") {
         if let Some(o) = b.as_object_mut() { o.insert("ask".into(), json!(true)); }
     }
     match route(&st, &name, &b).await {
@@ -141,6 +143,16 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
             if b["show"].as_bool() == Some(true) || b["ask"].as_bool() == Some(true) { (st.on_show)(); }
             Ok(json!({ "id": id }))
         }
+        "torrentadd" => {
+            let id = m.torrent_add(b).await?;
+            if b["ask"].as_bool() == Some(true) || b["show"].as_bool() == Some(true) { (st.on_show)(); }
+            Ok(json!({ "id": id }))
+        }
+        "torrentinfo" => m.torrent_info(b).await,
+        "torrentconfirm" => { m.torrent_confirm(b)?; Ok(json!({ "ok": true })) }
+        "torrentfiles" => { m.torrent_files(b).await?; Ok(json!({ "ok": true })) }
+        "torrenttrackers" => { m.torrent_trackers(b).await?; Ok(json!({ "ok": true })) }
+        "torrentoptions" => { m.torrent_options(b)?; Ok(json!({ "ok": true })) }
         "pairok" => {
             let origin = st.pending_pair.lock().unwrap().take();
             if let (Some(o), Some(true)) = (origin, b["allow"].as_bool()) { m.allow_origin(&o); }
@@ -178,7 +190,7 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
                 }
                 return Ok(json!({ "ok": true }));
             }
-            if it.status != "complete" { return Err("İndirme henüz tamamlanmadı".into()); }
+            if it.status != "complete" && it.status != "seeding" { return Err("İndirme henüz tamamlanmadı".into()); }
             if it.path.is_empty() || !std::path::Path::new(&it.path).exists() {
                 return Err("Dosya diskte bulunamadı (taşınmış ya da silinmiş olabilir)".into());
             }

@@ -65,6 +65,23 @@ async function sendToApp(url, { filename = '', referer = '', show = true, ask = 
 
 const baseName = (p) => (p || '').split(/[\/]/).pop();
 
+// Magnet links and .torrent files go to the app's torrent window (it always asks for confirmation).
+const isMagnet = (u) => /^magnet:/i.test(u || '');
+const isTorrentUrl = (u) => { try { return /\.torrent$/i.test(new URL(u).pathname); } catch { return false; } };
+async function sendTorrent(source, referer) {
+  if (!(await ready())) return { ok: false, error: 'app-offline' };
+  try {
+    await post('torrentadd', {
+      source, referer: referer || '', ask: true,
+      cookies: source.startsWith('http') ? await cookieHeader(source) : '',
+    });
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+  try { await post('show', {}); } catch { /* the window is only a convenience */ }
+  return { ok: true };
+}
+
 // App settings the extension needs (smallest download worth handing over). Cached briefly.
 let appSettings = { at: 0, minCaptureKb: 1024 };
 async function minCapture() {
@@ -103,7 +120,9 @@ async function takeOver(item, totalBytes) {
   if (!/^https?:/i.test(url) || item.byExtensionId === chrome.runtime.id) return false;
   if (passThrough.delete(url)) return false;
   if (item.state && item.state !== 'in_progress') return false; // restored history entry or already finished
-  if (totalBytes > 0 && totalBytes < await minCapture()) return false;
+  const torrent = item.mime === 'application/x-bittorrent' || /\.torrent$/i.test(baseName(item.filename))
+    || isTorrentUrl(url) || isTorrentUrl(item.url);
+  if (!torrent && totalBytes > 0 && totalBytes < await minCapture()) return false;
   if (!(await ready())) return false; // app closed / not allowed yet: the browser keeps its download
 
   try {
@@ -111,7 +130,12 @@ async function takeOver(item, totalBytes) {
     await chrome.downloads.erase({ id: item.id });
   } catch { return false; /* finished in the meantime: the browser already has the file */ }
   try {
-    await sendToApp(url, { filename: baseName(item.filename), referer: item.referrer || '', ask: true, size: Math.max(totalBytes, 0) });
+    if (torrent) {
+      const r = await sendTorrent(url, item.referrer || '');
+      if (!r.ok) throw new Error(r.error);
+    } else {
+      await sendToApp(url, { filename: baseName(item.filename), referer: item.referrer || '', ask: true, size: Math.max(totalBytes, 0) });
+    }
   } catch {
     // The app refused it: fall back to a normal browser download.
     passThrough.add(url);
@@ -138,11 +162,20 @@ if (chrome.downloads.onDeterminingFilename) {
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'dm-link', title: 'Download Manager ile indir', contexts: ['link', 'video', 'audio', 'image'] });
+    chrome.contextMenus.create({
+      id: 'dm-magnet', title: "Torrent olarak Download Manager'a gönder", contexts: ['link'],
+      targetUrlPatterns: ['magnet:*', '*://*/*.torrent', '*://*/*.torrent?*'],
+    });
   });
 });
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const url = info.linkUrl || info.srcUrl;
-  if (!url || !/^https?:/i.test(url) || !(await appAlive())) return;
+  if (!url) return;
+  if (isMagnet(url) || info.menuItemId === 'dm-magnet' || isTorrentUrl(url)) {
+    if (isMagnet(url) || /^https?:/i.test(url)) sendTorrent(url, tab?.url || '').catch(() => {});
+    return;
+  }
+  if (!/^https?:/i.test(url) || !(await appAlive())) return;
   sendToApp(url, { referer: tab?.url || '', ask: true }).catch(() => {});
 });
 
@@ -221,6 +254,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       }
       if (msg.type === 'setEnabled') { await chrome.storage.local.set({ enabled: !!msg.enabled }); ready(); return reply({ ok: true }); }
       if (msg.type === 'setHideUi') { await chrome.storage.local.set({ hideUi: !!msg.hideUi }); ready(); return reply({ ok: true }); }
+      if (msg.type === 'magnet') {
+        if (!(await getEnabled())) return reply({ ok: false, error: 'disabled' });
+        return reply(await sendTorrent(msg.url, msg.referer));
+      }
       if (msg.type === 'media') return reply({ ok: true, data: await mediaFor(msg.tabId ?? sender.tab?.id) });
       if (!(await appAlive())) return reply({ ok: false, error: 'app-offline' });
       if (msg.type === 'formats') {

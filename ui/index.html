@@ -146,6 +146,7 @@
     <div><button class="m">Görevler</button><div class="dropdown">
       <button data-cmd="add">Yeni indirme ekle… <kbd>Ctrl+N</kbd></button>
       <button data-cmd="addclip">Panodaki adresi ekle <kbd>Ctrl+V</kbd></button>
+      <button data-cmd="addtorrent">Torrent / magnet ekle… <kbd>Ctrl+T</kbd></button>
       <button data-cmd="batch">Toplu indirme ekle…</button><hr>
       <button data-cmd="openmain">İndirme klasörünü aç</button>
       <button data-cmd="organize">Tamamlananları kategori klasörlerine taşı</button><hr>
@@ -154,7 +155,7 @@
     <div><button class="m">Dosya</button><div class="dropdown">
       <button data-cmd="open">Aç <kbd>Enter</kbd></button><button data-cmd="openwith">Birlikte aç…</button><button data-cmd="openfolder">Klasörü aç</button><hr>
       <button data-cmd="rename">Yeniden adlandır… <kbd>F2</kbd></button><button data-cmd="move">Başka klasöre taşı…</button>
-      <button data-cmd="copyurl">Adresi kopyala</button><button data-cmd="copyname">Dosya adını kopyala</button><hr>
+      <button data-cmd="copyurl">Adresi kopyala</button><button data-cmd="copyname">Dosya adını kopyala</button><button data-cmd="copymagnet">Magnet bağlantısını kopyala</button><hr>
       <button data-cmd="resume">Şimdi indir</button><button data-cmd="stop">İndirmeyi durdur</button><button data-cmd="redownload">Yeniden indir</button>
       <button data-cmd="delete">Kaldır <kbd>Del</kbd></button><hr>
       <button data-cmd="info">İndirme bilgileri… <kbd>Alt+Enter</kbd></button><button data-cmd="properties">Windows dosya özellikleri</button>
@@ -204,7 +205,7 @@
     <button data-cmd="open"><b>Aç</b></button><button data-cmd="openwith">Birlikte aç…</button><button data-cmd="openfolder">Klasörü aç</button><hr>
     <button data-cmd="resume">Devam et</button><button data-cmd="stop">Durdur</button><button data-cmd="redownload">Yeniden indir</button><hr>
     <button data-cmd="rename">Yeniden adlandır… <kbd>F2</kbd></button><button data-cmd="move">Başka klasöre taşı…</button><hr>
-    <button data-cmd="refreshurl">İndirme adresini yenile…</button><button data-cmd="copyurl">Adresi kopyala</button><button data-cmd="copyname">Dosya adını kopyala</button><hr>
+    <button data-cmd="refreshurl">İndirme adresini yenile…</button><button data-cmd="copyurl">Adresi kopyala</button><button data-cmd="copyname">Dosya adını kopyala</button><button data-cmd="copymagnet">Magnet bağlantısını kopyala</button><hr>
     <button data-cmd="delete">Sil <kbd>Del</kbd></button><button data-cmd="info">İndirme bilgileri…</button><button data-cmd="properties">Dosya özellikleri</button>
   </div>
 
@@ -216,6 +217,33 @@
       <input type="text" id="addUrl" spellcheck="false" placeholder="https://…">
       <div class="err" id="addErr"></div>
       <div class="actions"><button class="btn def" id="addOk" value="ok">Tamam</button><button class="btn" value="cancel">İptal</button></div>
+    </div>
+  </form></dialog>
+
+  <!-- Torrent / magnet -->
+  <dialog id="torDlg" class="wide"><form method="dialog">
+    <div class="dtitle"><span id="torTitle">Torrent ekle</span><button type="button" id="torX">&#x2715;</button></div>
+    <div class="dbody">
+      <label class="row" for="torSrc">Magnet bağlantısı veya .torrent adresi:</label>
+      <div class="fline"><input type="text" id="torSrc" spellcheck="false" placeholder="magnet:?xt=urn:btih:… ya da https://…/dosya.torrent"><button class="btn" type="button" id="torFile">Dosya seç…</button><button class="btn" type="button" id="torInfoBtn">Bilgileri getir</button></div>
+      <input type="file" id="torFileIn" accept=".torrent" hidden>
+      <div class="note" id="torFileName"></div>
+      <div id="torWait" hidden style="margin:6px 0"><span class="spinner"></span>Meta veri alınıyor… (magnet için bir dakikaya kadar sürebilir)</div>
+      <div id="torInfo" hidden>
+        <div class="vtitle" id="torName"></div>
+        <div class="note" id="torTotal"></div>
+        <div style="margin:2px 0"><a href="#" id="torAll">Tümünü seç</a> · <a href="#" id="torNone">Hiçbirini seçme</a></div>
+        <div class="qlist" style="max-height:200px"><table class="cattable"><tbody id="torFiles"></tbody></table></div>
+        <div class="note" id="torSelInfo"></div>
+      </div>
+      <label class="row" for="torFolder" style="margin-top:8px">Kayıt klasörü:</label>
+      <div class="fline"><input type="text" id="torFolder" spellcheck="false"><button class="btn" type="button" id="torBrowse">Gözat…</button></div>
+      <label class="row" for="torTrackers" style="margin-top:8px">Ek trackerlar (satır başına bir):</label>
+      <textarea id="torTrackers" rows="3" style="width:100%;resize:vertical" spellcheck="false"></textarea>
+      <label class="chk"><input type="checkbox" id="torStart" checked> Hemen başlat</label>
+      <label class="chk"><input type="checkbox" id="torSeq"> Sıralı indir (önizleme için)</label>
+      <div class="err" id="torErr"></div>
+      <div class="actions"><button class="btn def" type="button" id="torOk">Ekle</button><button class="btn" type="button" id="torCancel">İptal</button></div>
     </div>
   </form></dialog>
 
@@ -275,7 +303,7 @@
     <div class="dbody">
       <div class="tabs" id="optTabs">
         <button type="button" data-tab="general" class="on">Genel</button><button type="button" data-tab="folders">Klasörler ve kategoriler</button>
-        <button type="button" data-tab="conn">Bağlantı</button><button type="button" data-tab="browser">Tarayıcı</button><button type="button" data-tab="look">Görünüm</button>
+        <button type="button" data-tab="conn">Bağlantı</button><button type="button" data-tab="browser">Tarayıcı</button><button type="button" data-tab="bt">BitTorrent</button><button type="button" data-tab="look">Görünüm</button>
       </div>
       <div class="tabpane" data-pane="general">
         <label class="chk"><input type="checkbox" id="optAutostart"> Windows açılınca başlat (pencere açılmaz, sistem tepsisinde bekler)</label>
@@ -303,6 +331,21 @@
         <input type="number" id="optMin" min="0" style="width:90px">
         <div class="note" style="margin-top:8px">Tarayıcının kendi indirme penceresinin açılmaması için eklentinin 2.3 sürümü gerekir (chrome://extensions → eklentide yenile düğmesi). Eklenti menüsündeki "Tarayıcının indirme penceresini gizle" açık olmalı.</div>
         <button class="btn" type="button" data-cmd="exthelp">Eklenti kurulum adımları</button>
+      </div>
+      <div class="tabpane" data-pane="bt" hidden>
+        <label class="row" for="optBtPort">Dinleme portu (0 = rastgele):</label>
+        <input type="number" id="optBtPort" min="0" max="65535" style="width:90px">
+        <label class="chk"><input type="checkbox" id="optBtDht"> DHT kullan</label>
+        <label class="chk"><input type="checkbox" id="optBtUpnp"> UPnP ile port yönlendir</label>
+        <label class="row" for="optBtUp" style="margin-top:8px">Yükleme sınırı (KB/sn, 0 = sınırsız):</label>
+        <input type="number" id="optBtUp" min="0" style="width:90px">
+        <label class="row" for="optBtRatio" style="margin-top:8px">Paylaşım oranı:</label>
+        <input type="number" id="optBtRatio" step="0.1" min="-1" style="width:90px">
+        <div class="note">0 = bitince durdur, -1 = sınırsız</div>
+        <label class="row" for="optBtFolder" style="margin-top:8px">Torrent klasörü (boşsa ana klasör + Torrentler):</label>
+        <div class="fline"><input type="text" id="optBtFolder" spellcheck="false"><button class="btn" type="button" id="optBtBrowse">Gözat…</button></div>
+        <label class="chk" style="margin-top:8px"><input type="checkbox" id="optBtAuto"> Ek trackerları otomatik ekle</label>
+        <textarea id="optBtTrackers" rows="4" style="width:100%;resize:vertical" spellcheck="false" placeholder="Satır başına bir tracker"></textarea>
       </div>
       <div class="tabpane" data-pane="look" hidden>
         <label class="row" for="optTheme">Tema:</label>
@@ -349,7 +392,7 @@
   <!-- Details -->
   <dialog id="infoDlg" class="wide"><form method="dialog">
     <div class="dtitle"><span>İndirme bilgileri</span><button value="ok">&#x2715;</button></div>
-    <div class="dbody"><div class="kv" id="infoBody"></div>
+    <div class="dbody"><div class="kv" id="infoBody"></div><div id="infoTor" hidden style="margin-top:10px"></div>
       <div class="actions"><button class="btn" type="button" data-cmd="openfolder">Klasörü aç</button><button class="btn def" value="ok">Kapat</button></div>
     </div>
   </form></dialog>
@@ -420,11 +463,12 @@ const I = {
   opts: '<circle cx="16" cy="16" r="6" fill="none" stroke="#5c6470" stroke-width="5" stroke-dasharray="4 2.3"/><circle cx="16" cy="16" r="4" fill="#9aa3b0"/>',
   folder32: '<path d="M3 7h10l3 3h13v17H3z" fill="#e8b84a"/><path d="M3 12h26v15H3z" fill="#f7d77e"/>',
   find: '<circle cx="14" cy="14" r="8" fill="#e5f3ff" stroke="#2f6fde" stroke-width="3"/><path d="M20 20l7 7" stroke="#e19a1b" stroke-width="4" stroke-linecap="round"/>',
+  torrent: '<circle cx="16" cy="16" r="14" fill="#3fae49"/><path d="M9 22v-8a7 7 0 0 1 14 0v8" fill="none" stroke="#fff" stroke-width="4"/><rect x="7" y="21" width="4" height="4" fill="#d23b2e"/><rect x="21" y="21" width="4" height="4" fill="#d23b2e"/>',
   folder: '<path d="M1 4h5l1.5 1.5H15v8.5H1z" fill="#f2c55c"/><path d="M1 6.5h14V14H1z" fill="#f7d77e"/>',
   folderOpen: '<path d="M1 4h5l1.5 1.5H15v8.5H1z" fill="#e8b84a"/><path d="M2.5 7.5H16L14 14H1z" fill="#f7d77e"/>',
 };
 const svg = (k, vb = 32) => `<svg viewBox="0 0 ${vb} ${vb}">${I[k]}</svg>`;
-const ft = { Compressed: ['#a26ac8', 'ZIP'], Documents: ['#2f6fde', 'DOC'], Music: ['#e0693b', '♪'], Programs: ['#5c6470', 'EXE'], Video: ['#d23b2e', '▶'], Images: ['#1f9e8f', 'IMG'], Other: ['#8a94a3', ''] };
+const ft = { Compressed: ['#a26ac8', 'ZIP'], Documents: ['#2f6fde', 'DOC'], Music: ['#e0693b', '♪'], Programs: ['#5c6470', 'EXE'], Video: ['#d23b2e', '▶'], Images: ['#1f9e8f', 'IMG'], Other: ['#8a94a3', ''], Torrent: ['#3fae49', 'BT'] };
 const fileIcon = (cat) => {
   const [c, t] = ft[cat] || ft.Other;
   return `<svg viewBox="0 0 16 16"><path d="M3 1h7l3 3v11H3z" fill="#fff" stroke="${c}"/><path d="M10 1v3h3" fill="none" stroke="${c}"/><rect x="3" y="9" width="10" height="5" fill="${c}"/><text x="8" y="13.2" font-size="4.2" text-anchor="middle" fill="#fff" font-family="Segoe UI,Arial" font-weight="700">${t}</text></svg>`;
@@ -440,7 +484,7 @@ let appSettings = {};
 let sortKey = localStorage.getItem('sortKey') || ''; let sortDir = +(localStorage.getItem('sortDir') || -1);
 const filters = {
   all: () => true, unfinished: (d) => d.status !== 'complete', finished: (d) => d.status === 'complete',
-  failed: (d) => d.status === 'error', queued: (d) => ['queued', 'confirm', 'paused'].includes(d.status),
+  failed: (d) => d.status === 'error', seeding: (d) => d.status === 'seeding', queued: (d) => ['queued', 'confirm', 'paused'].includes(d.status),
 };
 const catFilter = (k) => filters[k] || ((d) => d.cat === k);
 function sorted(list) {
@@ -495,21 +539,21 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', pollTheme)
 setInterval(pollTheme, 5000);
 
 /* ---------- toolbar ---------- */
-const tools = [['add', 'URL Ekle', 'add'], ['resume', 'Devam', 'resume'], ['stop', 'Durdur', 'stop'], ['stopall', 'Tümünü Durdur', 'stopall'], ['del', 'Sil', 'delete'], ['delc', 'Tamamlananları Sil', 'delcompleted'], 'sep', ['folder32', 'Klasörü Aç', 'openfolder'], ['opts', 'Seçenekler', 'options'], 'sep', ['find', 'Bul', 'find']];
+const tools = [['add', 'URL Ekle', 'add'], ['torrent', 'Torrent Ekle', 'addtorrent'], ['resume', 'Devam', 'resume'], ['stop', 'Durdur', 'stop'], ['stopall', 'Tümünü Durdur', 'stopall'], ['del', 'Sil', 'delete'], ['delc', 'Tamamlananları Sil', 'delcompleted'], 'sep', ['folder32', 'Klasörü Aç', 'openfolder'], ['opts', 'Seçenekler', 'options'], 'sep', ['find', 'Bul', 'find']];
 $('toolbar').innerHTML = tools.map((t) => t === 'sep' ? '<span class="tb sep"></span>'
   : `<button class="tb" type="button" data-cmd="${t[2]}" title="${t[1]}">${svg(t[0])}<span>${t[1]}</span></button>`).join('');
 
 /* ---------- categories ---------- */
 let catSig = '';
 function renderCats() {
-  const keys = ['all', ...cats.map((c) => c.key), 'unfinished', 'finished', 'queued', 'failed'];
+  const keys = ['all', ...cats.map((c) => c.key), 'unfinished', 'finished', 'seeding', 'queued', 'failed'];
   const counts = keys.map((k) => downloads.filter(catFilter(k)).length);
   const sig = category + keys.join() + counts.join();
   if (sig === catSig) return; catSig = sig;
   const n = (k) => downloads.filter(catFilter(k)).length;
   const item = (key, label, open) => `<div data-cat="${esc(key)}" class="${category === key ? 'on' : ''}">${svg(open ? 'folderOpen' : 'folder', 16)}<span>${esc(label)}</span><span class="n">${n(key) || ''}</span></div>`;
   $('catTree').innerHTML = `<li>${item('all', 'Tüm İndirmeler', true)}<ul>${cats.map((c) => `<li>${item(c.key, c.name)}</li>`).join('')}</ul></li>
-    <li>${item('unfinished', 'Bitmemiş')}</li><li>${item('finished', 'Bitmiş')}</li><li>${item('queued', 'Bekleyen / duraklatılan')}</li><li>${item('failed', 'Hatalı')}</li>`;
+    <li>${item('unfinished', 'Bitmemiş')}</li><li>${item('finished', 'Bitmiş')}</li><li>${item('seeding', 'Paylaşılanlar')}</li><li>${item('queued', 'Bekleyen / duraklatılan')}</li><li>${item('failed', 'Hatalı')}</li>`;
 }
 $('catTree').addEventListener('click', (e) => {
   const el = e.target.closest('[data-cat]'); if (!el) return;
@@ -522,12 +566,15 @@ $('catTree').addEventListener('dblclick', (e) => {
 });
 
 /* ---------- list ---------- */
-const STATUS = { confirm: 'Onay bekliyor', queued: 'Sırada', starting: 'Bağlanıyor…', paused: 'Duraklatıldı', merging: 'Birleştiriliyor…' };
+const STATUS = { confirm: 'Onay bekliyor', queued: 'Sırada', starting: 'Bağlanıyor…', paused: 'Duraklatıldı', merging: 'Birleştiriliyor…', seeding: 'Paylaşılıyor' };
 function statusCell(d) {
+  const t = d.kind === 'torrent' ? (d.torrent || {}) : null;
+  if (t && d.status === 'seeding') return `<span class="st-complete">Paylaşılıyor${t.upSpeed ? ' ↑ ' + fmtRate(t.upSpeed) : ''}</span>`;
+  if (t && d.status === 'starting' && t.metadata === false) return 'Meta veri alınıyor…';
   if (d.status === 'complete') return '<span class="st-complete">Tamamlandı</span>';
   if (d.status === 'error') return `<span class="st-err" title="${esc(d.error)}">Hata</span>`;
   const pct = d.size ? (d.downloaded / d.size) * 100 : 0;
-  if (d.status === 'downloading') return `<span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span>${d.size ? pct.toFixed(1) + '%' : fmtSize(d.downloaded)}`;
+  if (d.status === 'downloading') return `<span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span>${d.size ? pct.toFixed(1) + '%' : fmtSize(d.downloaded)}${t ? ` · ${t.peers ?? 0} eş` : ''}`;
   return (d.size && d.status === 'paused' ? `<span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span>` : '') + (STATUS[d.status] || d.status);
 }
 let rowsSig = '';
@@ -535,12 +582,12 @@ function render(force) {
   const list = visible();
   const curId = hits[cursor]?.id;
   // Rebuilding the rows under the mouse breaks double-clicks, so only touch the DOM when something changed.
-  const sig = JSON.stringify([curId, [...selected], list.map((d) => [d.id, d.status, d.downloaded, d.speed, d.size, d.fileName, d.description, d.lastTry])]);
+  const sig = JSON.stringify([curId, [...selected], list.map((d) => [d.id, d.status, d.downloaded, d.speed, d.size, d.fileName, d.description, d.lastTry, d.torrent?.peers, d.torrent?.upSpeed, d.torrent?.ratio, d.torrent?.metadata, d.torrent?.uploaded])]);
   if (sig !== rowsSig || force) {
   rowsSig = sig;
   $('rows').innerHTML = list.map((d) => {
     const cls = [selected.has(d.id) && 'sel', curId === d.id && 'cur'].filter(Boolean).join(' ');
-    return `<tr data-id="${d.id}" class="${cls}"><td class="fn"><div>${fileIcon(d.cat)}<span title="${esc(d.fileName)}">${esc(d.fileName || d.url)}</span></div></td><td>${fmtSize(d.size)}</td><td>${statusCell(d)}</td><td>${d.status === 'downloading' ? fmtEta(d.eta) : ''}</td><td>${d.status === 'downloading' ? fmtRate(d.speed) : ''}</td><td>${fmtDate(d.lastTry)}</td><td title="${esc(d.description)}">${esc(d.description || d.formatLabel)}</td></tr>`;
+    return `<tr data-id="${d.id}" class="${cls}"><td class="fn"><div>${fileIcon(d.kind === 'torrent' ? 'Torrent' : d.cat)}<span title="${esc(d.fileName)}">${esc(d.fileName || d.url)}</span></div></td><td>${fmtSize(d.size)}</td><td>${statusCell(d)}</td><td>${d.status === 'downloading' ? fmtEta(d.eta) : ''}</td><td>${d.status === 'downloading' ? fmtRate(d.speed) : ''}</td><td>${fmtDate(d.lastTry)}</td><td title="${esc(d.description)}">${esc(d.description || d.formatLabel || (d.kind === 'torrent' && d.torrent ? `Oran ${(d.torrent.ratio ?? 0).toFixed(2)} · ↑ ${fmtSize(d.torrent.uploaded) || '0 B'}` : ''))}</td></tr>`;
   }).join('');
   }
   $('empty').hidden = list.length > 0;
@@ -553,8 +600,8 @@ function updateButtons() {
   const s = sel();
   const one = s.length === 1 ? s[0] : null; const done = one?.status === 'complete';
   const can = {
-    resume: s.some((d) => d.status !== 'complete' && d.status !== 'downloading'), stop: s.some((d) => ['downloading', 'starting', 'queued', 'merging'].includes(d.status)),
-    delete: s.length > 0, openfolder: !!one, refreshurl: !!one && one.kind === 'http' && !done, open: done, openwith: done, properties: done,
+    resume: s.some((d) => (d.status !== 'complete' || d.kind === 'torrent') && d.status !== 'downloading' && d.status !== 'seeding'), stop: s.some((d) => ['downloading', 'starting', 'queued', 'merging', 'seeding'].includes(d.status)),
+    delete: s.length > 0, openfolder: !!one, refreshurl: !!one && one.kind === 'http' && !done, copymagnet: !!one && one.kind === 'torrent', open: done || (!!one && one.kind === 'torrent' && one.status === 'seeding'), openwith: done, properties: done,
     rename: !!one && (done || !one.path), move: s.length > 0 && s.every((d) => d.status === 'complete'), copyurl: !!one, copyname: !!one, info: !!one,
     redownload: !!one && one.kind === 'http' && done,
   };
@@ -609,6 +656,7 @@ async function askNext() {
   const d = downloads.find((x) => x.status === 'confirm');
   if (!d) return;
   asking = d.id;
+  if (d.kind === 'torrent') { openTor({ confirmItem: d }); return; }
   const s = await api('settings').catch(() => ({ folder: '' }));
   let host = ''; try { host = new URL(d.url).hostname; } catch {}
   $('askUrl').value = d.url; $('askName').value = d.fileName; $('askFolder').value = d.targetFolder || d.folder || s.folder;
@@ -653,7 +701,8 @@ $('rows').addEventListener('click', (e) => {
 });
 function activate(id) {
   const d = downloads.find((x) => x.id === id); if (!d) return;
-  if (d.status === 'complete') commands.open();
+  if (d.status === 'complete' || (d.kind === 'torrent' && d.status === 'seeding')) commands.open();
+  else if (d.status === 'confirm' && d.kind === 'torrent') { if (!asking) askNext(); }
   else if (d.status === 'confirm') { asking = null; askNext(); }
   else if (d.status === 'downloading' || d.status === 'starting') commands.info();
   else commands.resume();
@@ -677,6 +726,7 @@ function openAdd(url = '') {
 $('addOk').addEventListener('click', async (e) => {
   e.preventDefault();
   const url = $('addUrl').value.trim();
+  if (isTorrentSrc(url)) { $('addDlg').close(); openTor({ source: url }); return; }
   if (!/^https?:\/\//i.test(url)) { $('addErr').textContent = 'Geçerli bir http(s) adresi girin.'; return; }
   try {
     const { video } = await api('isvideo', { url });
@@ -722,6 +772,9 @@ async function openOptions(tab = 'general') {
   $('optFolder').value = s.folder; $('optConn').value = s.connections; $('optErr').textContent = '';
   $('optActive').value = s.maxActive; $('optLimit').value = s.speedLimit; $('optAsk').checked = s.askBefore;
   $('optAutostart').checked = s.autostart; $('optOrganize').checked = s.organize; $('optMin').value = s.minCaptureKb; $('optTheme').value = s.theme || 'system';
+  $('optBtPort').value = s.torrentPort ?? 6881; $('optBtDht').checked = s.torrentDht ?? true; $('optBtUpnp').checked = s.torrentUpnp ?? true;
+  $('optBtUp').value = s.torrentUpLimit ?? 0; $('optBtRatio').value = s.seedRatio ?? 1; $('optBtFolder').value = s.torrentFolder ?? '';
+  $('optBtAuto').checked = s.autoExtraTrackers ?? true; $('optBtTrackers').value = s.extraTrackers ?? '';
   $('catRows').innerHTML = (s.categories || []).map(catRow).join('');
   showTab(tab);
   $('optDlg').showModal();
@@ -729,6 +782,10 @@ async function openOptions(tab = 'general') {
 $('browse').addEventListener('click', async () => {
   const { folder } = await api('choosefolder', {}).catch(() => ({}));
   if (folder) $('optFolder').value = folder;
+});
+$('optBtBrowse').addEventListener('click', async () => {
+  const { folder } = await api('choosefolder', {}).catch(() => ({}));
+  if (folder) $('optBtFolder').value = folder;
 });
 $('optOk').addEventListener('click', async (e) => {
   e.preventDefault();
@@ -741,6 +798,9 @@ $('optOk').addEventListener('click', async (e) => {
       folder: $('optFolder').value, connections: +$('optConn').value || 16, maxActive: +$('optActive').value || 4,
       speedLimit: Math.max(0, +$('optLimit').value || 0), askBefore: $('optAsk').checked, autostart: $('optAutostart').checked,
       organize: $('optOrganize').checked, minCaptureKb: Math.max(0, +$('optMin').value || 0), theme: $('optTheme').value, categories,
+      torrentPort: Math.max(0, Math.min(65535, +$('optBtPort').value || 0)), torrentDht: $('optBtDht').checked, torrentUpnp: $('optBtUpnp').checked,
+      torrentUpLimit: Math.max(0, +$('optBtUp').value || 0), seedRatio: Number.isFinite(parseFloat($('optBtRatio').value)) ? parseFloat($('optBtRatio').value) : 1,
+      torrentFolder: $('optBtFolder').value.trim(), autoExtraTrackers: $('optBtAuto').checked, extraTrackers: $('optBtTrackers').value,
     });
     appSettings = s; cats = s.categories || []; catSig = ''; applyTheme(); refresh();
     if (s.folder !== $('optFolder').value) { showTab('folders'); $('optErr').textContent = 'Bu klasör bulunamadı.'; return; }
@@ -776,9 +836,141 @@ function showInfo() {
     ['Kategori', catName], ['Konum', d.path || d.targetFolder || d.folder], ['Adres', d.url], ['Kaynak sayfa', d.parentPage],
     ['Referer', d.referer], ['Bağlantı sayısı', d.connections || ''], ['Biçim', d.formatLabel], ['Açıklama', d.description],
     ['Eklendi', d.added ? new Date(d.added * 1000).toLocaleString('tr-TR') : ''], ['Son deneme', d.lastTry ? new Date(d.lastTry * 1000).toLocaleString('tr-TR') : ''],
-  ].filter(([, v]) => v !== '' && v != null);
-  $('infoBody').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
+  ];
+  const t = d.kind === 'torrent' ? d.torrent : null;
+  if (t) rows.push(['Info hash', t.infoHash], ['Eşler', `${t.peers ?? 0}` + (t.seeds ? ` (${t.seeds} tohumlayıcı)` : '')], ['Yüklenen', fmtSize(t.uploaded) || '0 B'],
+    ['Oran', (t.ratio ?? 0).toFixed(2)], ['Parçalar', t.pieces ? `${t.piecesHave ?? 0} / ${t.pieces}` : ''], ['Trackerlar', (t.trackers || []).join('\n')]);
+  $('infoBody').innerHTML = rows.filter(([, v]) => v !== '' && v != null).map(([k, v]) => `<b>${esc(k)}</b><span style="white-space:pre-wrap">${esc(v)}</span>`).join('');
+  $('infoTor').hidden = !t; $('infoTor').innerHTML = '';
+  if (t) renderInfoTor(d, t);
   $('infoDlg').showModal();
+}
+
+
+/* ---------- torrent: add / confirm dialog ---------- */
+const isTorrentSrc = (t) => /^magnet:/i.test(t) || (/^https?:\/\//i.test(t) && /\.torrent$/i.test(t.split(/[?#]/)[0]));
+let tor = { fileB64: '', info: null, confirmId: null, busy: 0 };
+function b64FromBuffer(buf) {
+  const u = new Uint8Array(buf); let bin = '';
+  for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function torSelectedIdx() { return [...$('torFiles').querySelectorAll('input[data-i]:checked')].map((c) => +c.dataset.i); }
+function torUpdateSel() {
+  if (!tor.info) return;
+  const idx = new Set(torSelectedIdx());
+  const total = tor.info.files.filter((f) => idx.has(f.index)).reduce((a, f) => a + (f.size || 0), 0);
+  $('torSelInfo').textContent = `Seçili: ${idx.size} dosya, ${fmtSize(total) || '0 B'}`;
+}
+function torShowInfo(info) {
+  tor.info = info;
+  $('torName').textContent = info.name || ''; $('torName').title = info.name || '';
+  $('torTotal').textContent = `Toplam boyut: ${fmtSize(info.size) || 'bilinmiyor'} · ${info.files.length} dosya`;
+  $('torFiles').innerHTML = info.files.map((f) => `<tr><td style="width:22px"><input type="checkbox" data-i="${f.index}" checked></td><td style="width:34px;color:var(--muted)">${f.index}</td><td style="word-break:break-all">${esc(f.name)}</td><td style="white-space:nowrap;text-align:right">${fmtSize(f.size)}</td></tr>`).join('');
+  if (info.trackers?.length && !$('torTrackers').value.trim()) $('torTrackers').value = info.trackers.join('\n');
+  $('torInfo').hidden = false; torUpdateSel();
+}
+async function torFetchInfo() {
+  $('torErr').textContent = '';
+  const body = tor.confirmId ? { id: tor.confirmId } : tor.fileB64 ? { fileB64: tor.fileB64 } : { source: $('torSrc').value.trim() };
+  if (!tor.confirmId && !tor.fileB64 && !body.source) { $('torErr').textContent = 'Magnet bağlantısı, .torrent adresi ya da dosyası girin.'; return; }
+  const my = ++tor.busy; $('torWait').hidden = false; $('torInfoBtn').disabled = true;
+  try {
+    const info = await api('torrentinfo', body);
+    if (my === tor.busy && $('torDlg').open) torShowInfo(info);
+  } catch (e) { if (my === tor.busy) $('torErr').textContent = e.message; }
+  if (my === tor.busy) { $('torWait').hidden = true; $('torInfoBtn').disabled = false; }
+}
+async function openTor({ source = '', confirmItem = null } = {}) {
+  tor = { fileB64: '', info: null, confirmId: confirmItem ? confirmItem.id : null, busy: tor.busy + 1 };
+  $('torSrc').value = confirmItem ? (confirmItem.url || confirmItem.fileName || '') : source;
+  $('torSrc').readOnly = !!confirmItem; $('torFile').disabled = !!confirmItem;
+  $('torFileName').textContent = ''; $('torFileIn').value = '';
+  $('torInfo').hidden = true; $('torFiles').innerHTML = ''; $('torWait').hidden = true; $('torInfoBtn').disabled = false;
+  $('torTrackers').value = ''; $('torStart').checked = true; $('torSeq').checked = false; $('torErr').textContent = '';
+  $('torTitle').textContent = confirmItem ? 'Torrent indirme onayı' : 'Torrent ekle';
+  $('torOk').textContent = 'Ekle';
+  let s = appSettings; if (!s || s.folder === undefined) s = await api('settings').catch(() => ({}));
+  // Default: the torrent folder, else the "Torrentler" category subfolder (like the server would choose).
+  const torCat = (s.categories || []).find((c) => c.key === 'Torrent');
+  const sep = (s.folder || '').includes('/') ? '/' : '\\';
+  const defFolder = s.torrentFolder || (s.organize !== false && torCat?.folder && s.folder ? s.folder.replace(/[\\/]+$/, '') + sep + torCat.folder : s.folder);
+  $('torFolder').value = (confirmItem && (confirmItem.targetFolder || confirmItem.folder)) || defFolder || '';
+  if (!$('torDlg').open) $('torDlg').showModal();
+  if (confirmItem) torFetchInfo(); else $('torSrc').focus();
+}
+function torClose() { $('torDlg').close(); tor.busy++; asking = null; }
+async function torCancel() {
+  const id = tor.confirmId;
+  if (id) await api('remove', { ids: [id] }).catch((e) => msg(e.message));
+  torClose(); if (id) refresh();
+}
+$('torFile').addEventListener('click', () => $('torFileIn').click());
+$('torFileIn').addEventListener('change', () => {
+  const f = $('torFileIn').files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { tor.fileB64 = b64FromBuffer(r.result); tor.info = null; $('torInfo').hidden = true; $('torFileName').textContent = 'Dosya: ' + f.name; $('torSrc').value = ''; torFetchInfo(); };
+  r.onerror = () => { $('torErr').textContent = 'Dosya okunamadı.'; };
+  r.readAsArrayBuffer(f);
+});
+$('torSrc').addEventListener('input', () => { tor.fileB64 = ''; $('torFileName').textContent = ''; tor.info = null; $('torInfo').hidden = true; });
+$('torInfoBtn').addEventListener('click', torFetchInfo);
+$('torBrowse').addEventListener('click', async () => {
+  const { folder } = await api('choosefolder', {}).catch(() => ({}));
+  if (folder) $('torFolder').value = folder;
+});
+$('torAll').addEventListener('click', (e) => { e.preventDefault(); $('torFiles').querySelectorAll('input[data-i]').forEach((c) => { c.checked = true; }); torUpdateSel(); });
+$('torNone').addEventListener('click', (e) => { e.preventDefault(); $('torFiles').querySelectorAll('input[data-i]').forEach((c) => { c.checked = false; }); torUpdateSel(); });
+$('torFiles').addEventListener('change', torUpdateSel);
+$('torOk').addEventListener('click', async () => {
+  $('torErr').textContent = '';
+  const folder = $('torFolder').value.trim();
+  const trackers = $('torTrackers').value.split('\n').map((x) => x.trim()).filter(Boolean);
+  const start = $('torStart').checked;
+  let only; // undefined = all files
+  if (tor.info) { const idx = torSelectedIdx(); if (!idx.length) { $('torErr').textContent = 'En az bir dosya seçin.'; return; } if (idx.length !== tor.info.files.length) only = idx; }
+  $('torOk').disabled = true;
+  try {
+    if (tor.confirmId) {
+      const id = tor.confirmId;
+      const body = { id, folder, trackers, start }; if (only) body.onlyFiles = only;
+      await api('torrentconfirm', body);
+      if ($('torSeq').checked) await api('torrentoptions', { id, sequential: true }).catch(() => {});
+    } else {
+      const body = tor.fileB64 ? { fileB64: tor.fileB64 } : { source: $('torSrc').value.trim() };
+      if (!tor.fileB64 && !body.source) { $('torErr').textContent = 'Magnet bağlantısı, .torrent adresi ya da dosyası girin.'; return; }
+      Object.assign(body, { folder, trackers, paused: !start }); if (only) body.onlyFiles = only;
+      const r = await api('torrentadd', body);
+      if ($('torSeq').checked && r && r.id) await api('torrentoptions', { id: r.id, sequential: true }).catch(() => {});
+    }
+    torClose(); refresh();
+  } catch (e) { $('torErr').textContent = e.message; } finally { $('torOk').disabled = false; }
+});
+$('torCancel').addEventListener('click', torCancel);
+$('torX').addEventListener('click', torCancel);
+$('torDlg').addEventListener('cancel', (e) => { e.preventDefault(); torCancel(); });
+
+/* ---------- torrent: details extras ---------- */
+function renderInfoTor(d, t) {
+  const box = $('infoTor');
+  const rowsH = (t.files || []).map((f) => `<tr><td style="width:22px"><input type="checkbox" data-i="${f.index}" ${f.selected ? 'checked' : ''}></td><td style="word-break:break-all">${esc(f.name)}</td><td style="white-space:nowrap;text-align:right">${fmtSize(f.size)}</td><td style="white-space:nowrap;text-align:right">${f.size ? Math.min(100, (f.done / f.size) * 100).toFixed(1) + '%' : ''}</td></tr>`).join('');
+  box.innerHTML = `<div class="qlist" style="max-height:200px"><table class="cattable"><tbody>${rowsH}</tbody></table></div>
+    <div class="fline" style="margin:4px 0"><button class="btn" type="button" id="infoApply">Dosya seçimini uygula</button></div>
+    <label class="chk"><input type="checkbox" id="infoSeq" ${t.sequential ? 'checked' : ''}> Sıralı indir</label>
+    <textarea id="infoTrk" rows="2" style="width:100%;resize:vertical" spellcheck="false" placeholder="Eklenecek trackerlar (satır başına bir)"></textarea>
+    <div class="fline" style="margin-top:4px"><button class="btn" type="button" id="infoTrkAdd">Tracker ekle</button></div>`;
+  $('infoApply').addEventListener('click', async () => {
+    const idx = [...box.querySelectorAll('input[data-i]:checked')].map((c) => +c.dataset.i);
+    if (!idx.length) return msg('En az bir dosya seçin.');
+    try { await api('torrentfiles', { id: d.id, onlyFiles: idx }); setStatus('Dosya seçimi uygulandı'); refresh(); } catch (e) { msg(e.message); }
+  });
+  $('infoSeq').addEventListener('change', async (e) => {
+    try { await api('torrentoptions', { id: d.id, sequential: e.target.checked }); } catch (err) { e.target.checked = !e.target.checked; msg(err.message); }
+  });
+  $('infoTrkAdd').addEventListener('click', async () => {
+    const add = $('infoTrk').value.split('\n').map((x) => x.trim()).filter(Boolean); if (!add.length) return;
+    try { await api('torrenttrackers', { id: d.id, add }); $('infoTrk').value = ''; setStatus('Tracker eklendi'); } catch (e) { msg(e.message); }
+  });
 }
 
 /* ---------- search (IDM logic in search.js) ---------- */
@@ -819,6 +1011,8 @@ $('settingsOk').addEventListener('click', (e) => {
 const ids = () => [...selected];
 const commands = {
   add: () => openAdd(),
+  addtorrent: () => openTor({}),
+  copymagnet: () => { const d = sel()[0]; if (!d || d.kind !== 'torrent') return; const m = (d.url || '').startsWith('magnet:') ? d.url : `magnet:?xt=urn:btih:${d.torrent?.infoHash || ''}&dn=${encodeURIComponent(d.fileName || '')}`; navigator.clipboard.writeText(m).then(() => setStatus('Magnet bağlantısı panoya kopyalandı')); },
   resume: async () => { await api('resume', { ids: ids() }); refresh(); },
   stop: async () => { await api('stop', { ids: ids() }); refresh(); },
   stopall: async () => { await api('stopall', {}); refresh(); },
@@ -839,14 +1033,14 @@ const commands = {
   },
   openmain: () => api('opencat', { key: 'all' }).catch((e) => msg(e.message)),
   opendata: () => api('opendata', {}),
-  addclip: async () => { try { const t = (await navigator.clipboard.readText()).trim(); openAdd(/^https?:\/\//i.test(t) ? t : ''); } catch { openAdd(); } },
+  addclip: async () => { try { const t = (await navigator.clipboard.readText()).trim(); if (isTorrentSrc(t)) openTor({ source: t }); else openAdd(/^https?:\/\//i.test(t) ? t : ''); } catch { openAdd(); } },
   batch: () => { $('batchUrls').value = ''; $('batchErr').textContent = ''; $('batchDlg').showModal(); $('batchUrls').focus(); },
   speedlimit: () => { $('limVal').value = appSettings.speedLimit || 0; $('limDlg').showModal(); },
   info: showInfo,
   selectall: () => { selected = new Set(visible().map((d) => d.id)); render(); },
   togglestatus: () => { $('statusbar').classList.toggle('hidden'); localStorage.setItem('hideStatus', $('statusbar').classList.contains('hidden') ? '1' : ''); },
   'theme-system': () => setTheme('system'), 'theme-light': () => setTheme('light'), 'theme-dark': () => setTheme('dark'),
-  shortcuts: () => msg('Ctrl+N  yeni indirme\nCtrl+V  panodaki adresi ekle\nEnter / çift tık  aç (bitmemişse devam ettir)\nF2  yeniden adlandır\nAlt+Enter  indirme bilgileri\nDel  sil\nCtrl+A  tümünü seç\nCtrl+F / F3  bul / sonraki\nCtrl+,  seçenekler\nCtrl+Q  çıkış', 'Klavye kısayolları'),
+  shortcuts: () => msg('Ctrl+N  yeni indirme\nCtrl+T  torrent / magnet ekle\nCtrl+V  panodaki adresi ekle\nEnter / çift tık  aç (bitmemişse devam ettir)\nF2  yeniden adlandır\nAlt+Enter  indirme bilgileri\nDel  sil\nCtrl+A  tümünü seç\nCtrl+F / F3  bul / sonraki\nCtrl+,  seçenekler\nCtrl+Q  çıkış', 'Klavye kısayolları'),
   exthelp: () => msg('1) Chrome/Edge: chrome://extensions (edge://extensions) sayfasını açın.\n2) Sağ üstten Geliştirici modunu açın.\n3) "Paketlenmemiş öğe yükle" ile programın kurulu olduğu klasördeki "extension" klasörünü seçin. Zaten yüklüyse eklentideki yenile (⟳) düğmesine basın.\n4) Eklenti simgesine tıklayın: "İndirmeleri yakala" ve "Tarayıcının indirme penceresini gizle" açık olsun.\n\nIDM gibi başka bir indirme yöneticisinin tarayıcı eklentisi de açıksa iki program aynı indirmeyi yakalamaya çalışır; birini kapatın.', 'Tarayıcı eklentisi'),
   refreshurl: async () => {
     const d = sel()[0]; if (!d) return;
@@ -861,7 +1055,7 @@ const commands = {
   find: showBar, findnext: findNext, searchsettings: openSearchSettings,
   closebar: () => { $('bar').hidden = true; },
   togglecats: () => { const c = $('cats'); c.style.display = c.style.display === 'none' ? '' : 'none'; },
-  about: () => msg('Download Manager 2.3\nDinamik parçalı indirme (32 bağlantıya kadar), türüne göre klasörlere ayırma, kuyruk ve hız sınırı. Tarayıcı eklentisi indirmeleri ve sayfalardaki video/ses akışlarını yakalar.'),
+  about: () => msg('Download Manager 2.3\nDinamik parçalı indirme (32 bağlantıya kadar), türüne göre klasörlere ayırma, kuyruk ve hız sınırı. Tarayıcı eklentisi indirmeleri ve sayfalardaki video/ses akışlarını yakalar. BitTorrent: magnet bağlantıları ve .torrent dosyaları dosya seçimi, paylaşım ve sıralı indirme ile desteklenir.'),
   quit: () => api('quit', {}),
 };
 async function setTheme(theme) {
@@ -881,6 +1075,7 @@ document.addEventListener('keydown', (e) => {
   const inField = e.target.matches('input');
   if (e.ctrlKey && e.key.toLowerCase() === 'f') { e.preventDefault(); showBar(); }
   else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); openAdd(); }
+  else if (e.ctrlKey && e.key.toLowerCase() === 't') { e.preventDefault(); openTor({}); }
   else if (e.ctrlKey && e.key.toLowerCase() === 'a' && !inField) { e.preventDefault(); selected = new Set(visible().map((d) => d.id)); render(); }
   else if (e.key === 'F3') { e.preventDefault(); findNext(); }
   else if (e.ctrlKey && e.key.toLowerCase() === 'q') { e.preventDefault(); commands.quit(); }
@@ -895,7 +1090,8 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('paste', (e) => {
   if (e.target.matches('input')) return;
   const t = e.clipboardData.getData('text').trim();
-  if (/^https?:\/\//i.test(t)) openAdd(t);
+  if (isTorrentSrc(t)) openTor({ source: t });
+  else if (/^https?:\/\//i.test(t)) openAdd(t);
 });
 document.addEventListener('contextmenu', (e) => { if (!e.target.closest('#listwrap') && !e.target.matches('input')) e.preventDefault(); });
 

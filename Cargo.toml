@@ -1,6 +1,6 @@
 [package]
 name = "download-manager"
-version = "2.3.0"
+version = "2.4.0"
 edition = "2021"
 
 [[bin]]
@@ -20,6 +20,12 @@ tao = "0.30"
 wry = "0.47"
 tray-icon = "0.19"
 rfd = "0.15"
+# BitTorrent engine. Its TLS features would pull rustls + aws-lc (C/NASM build) through reqwest 0.13,
+# so it is built without them and gets SChannel (native-tls) and the system SHA-1 instead.
+librqbit = { version = "=9.1.0", default-features = false }
+librqbit-core = { version = "=9.1.0", default-features = false, features = ["sha1-crypto-hash"] }
+reqwest013 = { package = "reqwest", version = "0.13", default-features = false, features = ["native-tls"] }
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

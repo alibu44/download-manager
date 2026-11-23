@@ -4,6 +4,7 @@
 mod engine;
 mod server;
 mod sys;
+mod torrent;
 mod ytdl;
 
 use std::io::{Read, Write};
@@ -76,6 +77,30 @@ fn ask_existing_to_show() {
                    Content-Length: 0\r\nConnection: close\r\n\r\n"));
 }
 
+/// A magnet link or .torrent (file or web address) given on the command line, e.g. by Windows when the
+/// user opens one: as a /api/torrentadd body.
+fn torrent_arg() -> Option<serde_json::Value> {
+    let a = std::env::args().skip(1).find(|a| {
+        let l = a.to_ascii_lowercase();
+        l.starts_with("magnet:") || l.ends_with(".torrent")
+    })?;
+    let l = a.to_ascii_lowercase();
+    if l.starts_with("magnet:") || l.starts_with("http://") || l.starts_with("https://") {
+        return Some(serde_json::json!({ "source": a, "ask": true }));
+    }
+    use base64::Engine as _;
+    let bytes = std::fs::read(&a).ok().filter(|b| b.len() <= 20 * 1024 * 1024)?;
+    Some(serde_json::json!({ "fileB64": base64::engine::general_purpose::STANDARD.encode(bytes), "ask": true }))
+}
+
+/// Hands a torrent to the instance that is already running (it shows its confirmation dialog).
+fn forward_torrent(body: &serde_json::Value) -> bool {
+    let body = body.to_string();
+    http(&format!("POST /api/torrentadd HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nOrigin: http://127.0.0.1:{PORT}\r\n\
+                   Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()))
+        .is_some_and(|r| r.starts_with("HTTP/1.1 200"))
+}
+
 /// Green disc with a white download arrow, drawn at any size.
 fn icon_rgba(size: u32) -> Vec<u8> {
     let mut px = vec![0u8; (size * size * 4) as usize];
@@ -98,8 +123,12 @@ fn icon_rgba(size: u32) -> Vec<u8> {
 
 fn main() {
     let minimized = std::env::args().any(|a| a == "--minimized");
+    let torrent = torrent_arg();
     if already_running() {
-        if !minimized { ask_existing_to_show(); }
+        match &torrent {
+            Some(t) => { if !forward_torrent(t) { ask_existing_to_show(); } }
+            None => if !minimized { ask_existing_to_show(); },
+        }
         return;
     }
     let listener = match std::net::TcpListener::bind(("127.0.0.1", PORT)) {
@@ -129,7 +158,14 @@ fn main() {
     }));
 
     if !std::env::current_exe().is_ok_and(|e| e.to_string_lossy().contains(r"\target\")) {
-        sys::sync_autostart(manager.settings().autostart); // dev builds leave the installed entry alone
+        // Dev builds leave the installed entries alone.
+        sys::sync_autostart(manager.settings().autostart);
+        sys::sync_torrent_assoc();
+    }
+    manager.start_torrents();
+    if let Some(t) = torrent {
+        let m = manager.clone();
+        rt.spawn(async move { let _ = m.torrent_add(&t).await; });
     }
     // Start at a size that fits the screen (a 1080p laptop at 150% has only ~690 logical pixels of height).
     let (mut ww, mut wh) = (1150.0, 720.0);
@@ -223,7 +259,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::SyncTray) => auto_item.set_checked(manager.settings().autostart),
             Event::UserEvent(UserEvent::Quit) => {
-                manager.stop_all();
+                manager.shutdown();
                 std::thread::sleep(Duration::from_millis(400)); // let workers flush their buffers
                 manager.save();
                 *control_flow = ControlFlow::Exit;

@@ -70,7 +70,7 @@ impl Limiter {
     }
 }
 
-fn now() -> f64 {
+pub(crate) fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
@@ -86,7 +86,7 @@ pub fn safe_name(name: &str) -> String {
 
 /// Mark-of-the-Web: without it Windows treats the file as locally created, so SmartScreen and
 /// Office Protected View would not apply to what was downloaded.
-fn mark_downloaded(path: &str, url: &str, referer: &str) {
+pub(crate) fn mark_downloaded(path: &str, url: &str, referer: &str) {
     if cfg!(windows) {
         let clean = |s: &str| s.replace(['\r', '\n'], "");
         let mut body = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
@@ -96,7 +96,7 @@ fn mark_downloaded(path: &str, url: &str, referer: &str) {
     }
 }
 
-fn unique_path(folder: &Path, name: &str) -> PathBuf {
+pub(crate) fn unique_path(folder: &Path, name: &str) -> PathBuf {
     let (base, ext) = match name.rfind('.') {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),
@@ -182,6 +182,9 @@ pub struct Item {
     pub connections: u32,
     /// Save folder chosen in the confirmation dialog; empty = the default folder.
     pub folder: String,
+    /// BitTorrent state (kind "torrent" only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub torrent: Option<crate::torrent::TorrentInfo>,
 }
 
 /// A download category: files whose extension is listed go to `folder` under the save folder.
@@ -208,9 +211,24 @@ pub fn default_categories() -> Vec<Category> {
         c("Programs", "Programlar", "exe msi msix appx appxbundle bat cmd ps1 apk jar iso img dmg deb rpm appimage"),
         c("Video", "Video", "mp4 mkv avi mov webm flv m4v wmv mpg mpeg 3gp ts vob"),
         c("Images", "Resimler", "jpg jpeg png gif webp bmp svg tif tiff ico heic avif psd raw"),
+        torrent_category(),
         c("Other", "Diğer", ""),
     ]
 }
+
+pub const TORRENT_CAT: &str = "Torrent";
+
+pub fn torrent_category() -> Category {
+    Category { key: TORRENT_CAT.into(), name: "Torrentler".into(), folder: "Torrentler".into(), exts: "torrent".into() }
+}
+
+/// A few long-lived public trackers, added to public torrents to find more peers.
+pub const DEFAULT_TRACKERS: &str = "udp://tracker.opentrackr.org:1337/announce
+udp://open.demonii.com:1337/announce
+udp://open.stealth.si:80/announce
+udp://tracker.torrent.eu.org:451/announce
+udp://explodie.org:6969/announce
+udp://exodus.desync.com:6969/announce";
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", default)]
@@ -234,15 +252,30 @@ pub struct Settings {
     pub ask_before: bool,
     /// Extension origins (store builds, Firefox) the user allowed in the pairing dialog.
     pub extension_origins: Vec<String>,
+    /// BitTorrent listening port (0 = random).
+    pub torrent_port: u16,
+    pub torrent_dht: bool,
+    pub torrent_upnp: bool,
+    /// Upload limit in KB/s for all torrents, 0 = unlimited.
+    pub torrent_up_limit: u64,
+    /// Stop seeding at this upload/download ratio (0 = as soon as done, -1 = never).
+    pub seed_ratio: f64,
+    /// One tracker address per line, added to every public torrent when `auto_extra_trackers` is on.
+    pub extra_trackers: String,
+    pub auto_extra_trackers: bool,
+    /// Save folder for torrents; empty = the save folder's torrent category folder.
+    pub torrent_folder: String,
     pub v: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings { folder: home_dir().join("Downloads").to_string_lossy().into_owned(), connections: 16,
-                   max_active: 4, speed_limit: 0, ask_before: true, extension_origins: Vec::new(), v: 3,
+                   max_active: 4, speed_limit: 0, ask_before: true, extension_origins: Vec::new(), v: 4,
                    organize: true, categories: default_categories(), autostart: true, theme: "system".into(),
-                   min_capture_kb: 1024 }
+                   min_capture_kb: 1024, torrent_port: 6881, torrent_dht: true, torrent_upnp: true, torrent_up_limit: 0,
+                   seed_ratio: 1.0, extra_trackers: DEFAULT_TRACKERS.into(), auto_extra_trackers: true,
+                   torrent_folder: String::new() }
     }
 }
 
@@ -265,6 +298,20 @@ impl Settings {
         match self.category_of(name, video).map(|c| safe_name(&c.folder)).filter(|f| !f.is_empty() && f != "download") {
             Some(sub) => base.join(sub),
             None => base,
+        }
+    }
+
+    /// Save folder of a torrent: the folder chosen for it, else the torrent folder setting,
+    /// else the save folder's torrent category subfolder.
+    pub fn torrent_target(&self, chosen: &str) -> PathBuf {
+        if !chosen.is_empty() { return PathBuf::from(chosen); }
+        if !self.torrent_folder.is_empty() { return PathBuf::from(&self.torrent_folder); }
+        let base = PathBuf::from(&self.folder);
+        if !self.organize { return base; }
+        let cat = self.categories.iter().find(|c| c.key == TORRENT_CAT).cloned().unwrap_or_else(torrent_category);
+        match safe_name(&cat.folder) {
+            f if f.is_empty() || f == "download" => base,
+            f => base.join(f),
         }
     }
 }
@@ -295,11 +342,12 @@ pub struct AddReq {
 }
 
 pub struct Manager {
-    items: Mutex<HashMap<String, Item>>,
+    pub(crate) items: Mutex<HashMap<String, Item>>,
     workers: Mutex<HashMap<String, CancellationToken>>,
     settings: Mutex<Settings>,
     save_lock: Mutex<()>,
-    client: reqwest::Client,
+    pub(crate) client: reqwest::Client,
+    pub(crate) torrents: crate::torrent::Torrents,
     counter: AtomicU64,
     slots: Arc<tokio::sync::Semaphore>,
     limiter: Arc<Limiter>,
@@ -317,6 +365,14 @@ impl Manager {
                 let old = v.get("v").and_then(Value::as_u64).unwrap_or(1) < 2;
                 if let Ok(mut loaded) = serde_json::from_value::<Settings>(v) {
                     if old { loaded.connections = Settings::default().connections; loaded.v = 2; }
+                    if loaded.v < 4 {
+                        // Settings v4 adds BitTorrent: give it its category (just before the catch-all one).
+                        if !loaded.categories.iter().any(|c| c.key == TORRENT_CAT) {
+                            let at = loaded.categories.iter().position(|c| c.exts.trim().is_empty()).unwrap_or(loaded.categories.len());
+                            loaded.categories.insert(at, torrent_category());
+                        }
+                        loaded.v = 4;
+                    }
                     settings = loaded;
                 }
             }
@@ -324,7 +380,10 @@ impl Manager {
         let mut items = HashMap::new();
         if let Ok(s) = std::fs::read(dir.join("downloads.json")) {
             for mut it in serde_json::from_slice::<Vec<Item>>(&s).unwrap_or_default() {
-                if matches!(it.status.as_str(), "downloading" | "queued" | "starting" | "merging") {
+                if it.kind == "torrent" {
+                    // Torrents that were running carry on once the torrent engine is up.
+                    crate::torrent::on_load(&mut it);
+                } else if matches!(it.status.as_str(), "downloading" | "queued" | "starting" | "merging") {
                     it.status = "paused".into();
                 }
                 it.speed = 0;
@@ -348,6 +407,7 @@ impl Manager {
             refresh: Mutex::new(None),
             items: Mutex::new(items), workers: Mutex::new(HashMap::new()), settings: Mutex::new(settings),
             save_lock: Mutex::new(()), client, counter: AtomicU64::new(0),
+            torrents: crate::torrent::Torrents::new(),
         })
     }
 
@@ -373,8 +433,9 @@ impl Manager {
         let _ = std::fs::write(app_dir().join("settings.json"), serde_json::to_vec(&*s).unwrap_or_default());
     }
 
-    pub fn save_settings(&self, new: &Value) -> Settings {
+    pub fn save_settings(self: &Arc<Self>, new: &Value) -> Settings {
         let mut s = self.settings.lock().unwrap();
+        let before = s.clone();
         if let Some(f) = new.get("folder").and_then(Value::as_str) {
             if Path::new(f).is_dir() { s.folder = f.to_owned(); }
         }
@@ -412,8 +473,25 @@ impl Manager {
             if a < s.max_active { self.slots.forget_permits((s.max_active - a) as usize); }
             s.max_active = a;
         }
+        if let Some(p) = new.get("torrentPort").and_then(Value::as_u64) { s.torrent_port = p.min(65535) as u16; }
+        if let Some(a) = new.get("torrentDht").and_then(Value::as_bool) { s.torrent_dht = a; }
+        if let Some(a) = new.get("torrentUpnp").and_then(Value::as_bool) { s.torrent_upnp = a; }
+        if let Some(l) = new.get("torrentUpLimit").and_then(Value::as_u64) { s.torrent_up_limit = l.min(4_000_000); }
+        if let Some(r) = new.get("seedRatio").and_then(Value::as_f64) {
+            if r.is_finite() { s.seed_ratio = if r < 0.0 { -1.0 } else { r.min(10_000.0) }; }
+        }
+        if let Some(t) = new.get("extraTrackers").and_then(Value::as_str) {
+            s.extra_trackers = t.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+        }
+        if let Some(a) = new.get("autoExtraTrackers").and_then(Value::as_bool) { s.auto_extra_trackers = a; }
+        if let Some(f) = new.get("torrentFolder").and_then(Value::as_str) {
+            if f.is_empty() || Path::new(f).is_dir() { s.torrent_folder = f.to_owned(); }
+        }
         let _ = std::fs::write(app_dir().join("settings.json"), serde_json::to_vec(&*s).unwrap_or_default());
-        s.clone()
+        let out = s.clone();
+        drop(s);
+        self.torrent_settings_changed(&before, &out);
+        out
     }
 
     // ---------- public API ----------
@@ -426,6 +504,10 @@ impl Manager {
             let mut v = serde_json::to_value(it).unwrap_or(Value::Null);
             if let Some(o) = v.as_object_mut() {
                 o.remove("headers"); o.remove("parts"); o.remove("validator");
+                if it.kind == "torrent" {
+                    crate::torrent::public_view(o, &s, it);
+                    return v;
+                }
                 let video = it.kind == "ytdl" && !it.format_label.contains("ses");
                 let name = if it.path.is_empty() { it.file_name.as_str() } else { it.path.as_str() };
                 o.insert("category".into(), s.category_of(name, video).map(|c| c.key.clone()).unwrap_or_default().into());
@@ -445,7 +527,8 @@ impl Manager {
         let mut moved = 0;
         {
             let mut items = self.items.lock().unwrap();
-            for it in items.values_mut().filter(|i| i.status == "complete" && !i.path.is_empty()) {
+            // Torrent files stay where the torrent engine keeps (and seeds) them.
+            for it in items.values_mut().filter(|i| i.status == "complete" && !i.path.is_empty() && i.kind != "torrent") {
                 let p = PathBuf::from(&it.path);
                 if p.parent() != Some(base.as_path()) || !p.is_file() { continue; }
                 let mut org = s.clone();
@@ -469,6 +552,7 @@ impl Manager {
         let name = safe_name(name);
         let mut items = self.items.lock().unwrap();
         let it = items.get_mut(id).ok_or("Not found")?;
+        if it.kind == "torrent" { return Err("Torrent öğeleri yeniden adlandırılamaz".into()); }
         if it.path.is_empty() { it.file_name = name; it.name_fixed = true; drop(items); self.save(); return Ok(()); }
         if it.status != "complete" { return Err("İndirme sürerken dosya adı değiştirilemez".into()); }
         let p = PathBuf::from(&it.path);
@@ -487,6 +571,7 @@ impl Manager {
         let mut items = self.items.lock().unwrap();
         let it = items.get_mut(id).ok_or("Not found")?;
         if !Path::new(folder).is_dir() { return Err("Klasör bulunamadı".into()); }
+        if it.kind == "torrent" && !it.path.is_empty() { return Err("Başlamış bir torrent taşınamaz".into()); }
         if it.path.is_empty() { it.folder = folder.to_owned(); drop(items); self.save(); return Ok(()); }
         if it.status != "complete" { return Err("İndirme sürerken dosya taşınamaz".into()); }
         let dest = unique_path(Path::new(folder), &it.file_name);
@@ -521,6 +606,11 @@ impl Manager {
         self.items.lock().unwrap().get_mut(id).map(f)
     }
 
+    pub(crate) fn new_id(&self) -> String {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+        format!("{:012x}", (nanos ^ self.counter.fetch_add(1, Relaxed).rotate_left(40)) & 0xffff_ffff_ffff)
+    }
+
     pub fn add(self: &Arc<Self>, r: AddReq) -> Result<String, String> {
         let lower = r.url.to_ascii_lowercase();
         if !(lower.starts_with("http://") || lower.starts_with("https://")) {
@@ -540,8 +630,7 @@ impl Manager {
                 return Ok(id);
             }
         }
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
-        let id = format!("{:012x}", (nanos ^ self.counter.fetch_add(1, Relaxed).rotate_left(40)) & 0xffff_ffff_ffff);
+        let id = self.new_id();
         let mut headers = HashMap::new();
         headers.insert("User-Agent".to_owned(), if r.user_agent.is_empty() { DEFAULT_UA.to_owned() } else { r.user_agent });
         if !r.referer.is_empty() { headers.insert("Referer".to_owned(), r.referer.clone()); }
@@ -610,6 +699,7 @@ impl Manager {
     }
 
     pub fn resume(self: &Arc<Self>, id: &str) {
+        if self.get(id).is_some_and(|i| i.kind == "torrent") { return self.torrent_start(id); }
         let token = CancellationToken::new();
         {
             let mut workers = self.workers.lock().unwrap();
@@ -653,15 +743,26 @@ impl Manager {
         });
     }
 
-    pub fn stop(&self, id: &str) {
+    pub fn stop(self: &Arc<Self>, id: &str) {
+        if self.get(id).is_some_and(|i| i.kind == "torrent") { return self.torrent_stop(id); }
         if let Some(t) = self.workers.lock().unwrap().get(id) { t.cancel(); }
     }
 
-    pub fn stop_all(&self) {
+    pub fn stop_all(self: &Arc<Self>) {
         for t in self.workers.lock().unwrap().values() { t.cancel(); }
+        let torrents: Vec<String> = self.items.lock().unwrap().values()
+            .filter(|i| i.kind == "torrent" && crate::torrent::is_active(&i.status)).map(|i| i.id.clone()).collect();
+        for id in torrents { self.torrent_stop(&id); }
     }
 
-    pub async fn remove(&self, id: &str, delete_file: bool) {
+    /// Quitting: stops the transfers without marking anything as paused, so torrents carry on next time.
+    pub fn shutdown(&self) {
+        for t in self.workers.lock().unwrap().values() { t.cancel(); }
+        self.torrent_shutdown();
+    }
+
+    pub async fn remove(self: &Arc<Self>, id: &str, delete_file: bool) {
+        if self.get(id).is_some_and(|i| i.kind == "torrent") { return self.torrent_remove(id, delete_file).await; }
         self.stop(id);
         for _ in 0..50 {
             if !self.workers.lock().unwrap().contains_key(id) { break; }
@@ -675,9 +776,15 @@ impl Manager {
         self.save();
     }
 
-    pub fn remove_completed(&self) {
-        self.items.lock().unwrap().retain(|_, it| it.status != "complete");
+    pub fn remove_completed(self: &Arc<Self>) {
+        let torrents: Vec<String> = self.items.lock().unwrap().values()
+            .filter(|i| i.kind == "torrent" && i.status == "complete").map(|i| i.id.clone()).collect();
+        self.items.lock().unwrap().retain(|_, it| it.status != "complete" || it.kind == "torrent");
         self.save();
+        for id in torrents {
+            let me = self.clone();
+            self.torrents.spawn(async move { me.torrent_remove(&id, false).await });
+        }
     }
 
     fn header_map(it: &Item) -> HeaderMap {
