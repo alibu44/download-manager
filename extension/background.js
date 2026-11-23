@@ -3,7 +3,7 @@
 // of the video/audio files and HLS/DASH streams each page loads.
 const API = 'http://127.0.0.1:52931/api/';
 const passThrough = new Set(); // URLs we deliberately let the browser download
-const SMALL = 1024 * 1024; // files below this finish faster in the browser than a hand-off takes
+const SMALL = 1024 * 1024; // media files below this are not listed
 // Set to true by tools/paketle.ps1 for the Chrome Web Store / Edge Add-ons packages (store policy).
 const NO_YOUTUBE = false;
 
@@ -63,29 +63,76 @@ async function sendToApp(url, { filename = '', referer = '', show = true, ask = 
   });
 }
 
-const baseName = (p) => (p || '').split(/[\\/]/).pop();
+const baseName = (p) => (p || '').split(/[\/]/).pop();
 
-chrome.downloads.onCreated.addListener(async (item) => {
+// App settings the extension needs (smallest download worth handing over). Cached briefly.
+let appSettings = { at: 0, minCaptureKb: 1024 };
+async function minCapture() {
+  if (Date.now() - appSettings.at > 30000) {
+    try {
+      const r = await fetch(API + 'settings', { signal: AbortSignal.timeout(800) });
+      const j = await r.json();
+      appSettings = { at: Date.now(), minCaptureKb: Number.isFinite(j.minCaptureKb) ? j.minCaptureKb : 1024 };
+    } catch { appSettings.at = Date.now(); }
+  }
+  return appSettings.minCaptureKb * 1024;
+}
+
+// The browser's own download bubble / "Save as" window is hidden while the app takes over downloads.
+async function getHideUi() {
+  const { hideUi = true } = await chrome.storage.local.get('hideUi');
+  return hideUi;
+}
+async function syncUi(ready) {
+  if (!chrome.downloads.setUiOptions) return; // Firefox, old Chrome
+  const hide = ready && await getHideUi();
+  chrome.downloads.setUiOptions({ enabled: !hide }).catch(() => {});
+}
+async function ready() {
+  const ok = (await getEnabled()) && (await appAlive()) && (await paired());
+  syncUi(ok);
+  return ok;
+}
+chrome.runtime.onStartup.addListener(() => { ready(); });
+chrome.alarms?.create('dm-check', { periodInMinutes: 1 });
+chrome.alarms?.onAlarm.addListener((a) => { if (a.name === 'dm-check') ready(); });
+
+/** Decides whether the app takes this download; true when it was handed over. */
+async function takeOver(item, totalBytes) {
   const url = item.finalUrl || item.url;
-  if (!/^https?:/i.test(url) || item.byExtensionId === chrome.runtime.id) return;
-  if (passThrough.delete(url)) return;
-  if (item.state !== 'in_progress') return; // restored history entry or already finished
-  if (item.totalBytes > 0 && item.totalBytes < SMALL) return;
-  if (!(await getEnabled()) || !(await appAlive())) return; // app closed: let the browser download
-  if (!(await paired())) return; // not allowed by the app yet: the browser keeps its download
+  if (!/^https?:/i.test(url) || item.byExtensionId === chrome.runtime.id) return false;
+  if (passThrough.delete(url)) return false;
+  if (item.state && item.state !== 'in_progress') return false; // restored history entry or already finished
+  if (totalBytes > 0 && totalBytes < await minCapture()) return false;
+  if (!(await ready())) return false; // app closed / not allowed yet: the browser keeps its download
 
   try {
     await chrome.downloads.cancel(item.id);
     await chrome.downloads.erase({ id: item.id });
-  } catch { return; /* finished in the meantime: the browser already has the file */ }
+  } catch { return false; /* finished in the meantime: the browser already has the file */ }
   try {
-    await sendToApp(url, { filename: baseName(item.filename), referer: item.referrer || '', ask: true, size: Math.max(item.totalBytes, 0) });
+    await sendToApp(url, { filename: baseName(item.filename), referer: item.referrer || '', ask: true, size: Math.max(totalBytes, 0) });
   } catch {
     // The app refused it: fall back to a normal browser download.
     passThrough.add(url);
     chrome.downloads.download({ url });
   }
-});
+  return true;
+}
+
+if (chrome.downloads.onDeterminingFilename) {
+  // Chrome / Edge: this fires before the "Save as" window and the download bubble, and the browser
+  // waits for suggest() — so a download the app takes is cancelled before anything shows up.
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    takeOver(item, item.fileSize || item.totalBytes || 0)
+      .then((taken) => { if (!taken) suggest(); })
+      .catch(() => suggest());
+    return true; // suggest() is called asynchronously
+  });
+} else {
+  // Firefox has no such hook: take the download over as soon as it is created.
+  chrome.downloads.onCreated.addListener((item) => { takeOver(item, item.totalBytes || 0); });
+}
 
 // Right-click a link -> "Download Manager ile indir"
 chrome.runtime.onInstalled.addListener(() => {
@@ -168,9 +215,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     try {
       if (msg.type === 'status') {
         const alive = await appAlive();
-        return reply({ ok: true, alive, enabled: await getEnabled(), paired: alive && await paired() });
+        const isPaired = alive && await paired();
+        syncUi(alive && isPaired && await getEnabled());
+        return reply({ ok: true, alive, enabled: await getEnabled(), paired: isPaired, hideUi: await getHideUi(), canHideUi: !!chrome.downloads.setUiOptions });
       }
-      if (msg.type === 'setEnabled') { await chrome.storage.local.set({ enabled: !!msg.enabled }); return reply({ ok: true }); }
+      if (msg.type === 'setEnabled') { await chrome.storage.local.set({ enabled: !!msg.enabled }); ready(); return reply({ ok: true }); }
+      if (msg.type === 'setHideUi') { await chrome.storage.local.set({ hideUi: !!msg.hideUi }); ready(); return reply({ ok: true }); }
       if (msg.type === 'media') return reply({ ok: true, data: await mediaFor(msg.tabId ?? sender.tab?.id) });
       if (!(await appAlive())) return reply({ ok: false, error: 'app-offline' });
       if (msg.type === 'formats') {

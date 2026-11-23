@@ -10,13 +10,21 @@
     --title1:#2b5797; --title2:#3e6fb6; --list:#fff; --sel:#cce8ff; --selline:#99d1ff; --hover:#e5f3ff;
     --tool-hover:#dbeafb; --green:#2e9d3a; --red:#d23b2e; --blue:#2f6fde; --input:#fff;
   }
+  :root[data-theme="dark"] {
+    --win:#202226; --face:#2a2d32; --text:#e8e8e8; --muted:#a2a9b4; --line:#3a3e45; --line2:#30333a;
+    --title1:#1d3b66; --title2:#28508a; --list:#1a1c20; --sel:#26496f; --selline:#3d6fa3; --hover:#243246;
+    --tool-hover:#2f3a48; --input:#16181b; color-scheme:dark;
+  }
   @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
+    :root:not([data-theme]) {
       --win:#202226; --face:#2a2d32; --text:#e8e8e8; --muted:#a2a9b4; --line:#3a3e45; --line2:#30333a;
       --title1:#1d3b66; --title2:#28508a; --list:#1a1c20; --sel:#26496f; --selline:#3d6fa3; --hover:#243246;
-      --tool-hover:#2f3a48; --input:#16181b;
+      --tool-hover:#2f3a48; --input:#16181b; color-scheme:dark;
     }
   }
+  [data-theme="dark"] .btn { background:linear-gradient(#3a3e45, #2f3237); color:var(--text); border-color:#4a4f57; }
+  [data-theme="dark"] .btn:hover:not(:disabled) { background:linear-gradient(#45505e, #3a4452); border-color:var(--blue); }
+  [data-theme="dark"] .btn:disabled { color:#6b717a; }
   * { box-sizing:border-box; }
   html, body { height:100%; margin:0; }
   body { background:var(--win); color:var(--text); font:12px/1.35 "Segoe UI", Tahoma, system-ui, sans-serif; display:flex; flex-direction:column; overflow:hidden; user-select:none; }
@@ -85,7 +93,25 @@
   .statusbar { display:flex; gap:16px; padding:3px 8px; border-top:1px solid var(--line); background:var(--face); color:var(--muted); flex:none; white-space:nowrap; overflow:hidden; }
   .statusbar span:first-child { flex:1; overflow:hidden; text-overflow:ellipsis; color:var(--text); }
 
-  dialog { padding:0; border:1px solid var(--title1); background:var(--win); color:var(--text); box-shadow:0 10px 30px rgb(0 0 0 / .35); width:min(480px, calc(100vw - 32px)); }
+  dialog { padding:0; border:1px solid var(--title1); background:var(--win); color:var(--text); box-shadow:0 10px 30px rgb(0 0 0 / .35); width:min(480px, calc(100vw - 32px)); max-height:calc(100vh - 16px); overflow:hidden; }
+  dialog > form { display:flex; flex-direction:column; max-height:calc(100vh - 18px); }
+  dialog .dbody { overflow:auto; }
+  dialog .actions { position:sticky; bottom:-12px; background:var(--win); padding:6px 0 0; }
+  dialog.wide { width:min(640px, calc(100vw - 32px)); }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin:-4px -2px 10px; flex-wrap:wrap; }
+  .tabs button { border:1px solid transparent; border-bottom:0; background:none; color:inherit; font:inherit; padding:5px 12px; border-radius:3px 3px 0 0; }
+  .tabs button.on { background:var(--list); border-color:var(--line); margin-bottom:-1px; }
+  .tabpane[hidden] { display:none; }
+  select, textarea { font:inherit; border:1px solid var(--line); background:var(--input); color:var(--text); padding:2px 4px; user-select:text; }
+  .cattable { width:100%; min-width:0; table-layout:auto; }
+  .cattable td, .cattable th { padding:2px 3px; position:static; background:none; border:0; }
+  .cattable input[type=text] { width:100%; }
+  .note { color:var(--muted); margin:2px 0 6px; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:4px 10px; user-select:text; word-break:break-all; }
+  .kv b { font-weight:normal; color:var(--muted); }
+  thead th.sortable:hover { background:var(--tool-hover); }
+  thead th .arrow { color:var(--muted); font-size:10px; margin-left:4px; }
+  .statusbar.hidden { display:none; }
   dialog::backdrop { background:rgb(0 0 0 / .2); }
   .dtitle { display:flex; align-items:center; height:28px; padding-left:10px; background:linear-gradient(var(--title2), var(--title1)); color:#fff; }
   .dtitle span { flex:1; }
@@ -118,21 +144,36 @@
 <body>
   <nav class="menubar" id="menubar">
     <div><button class="m">Görevler</button><div class="dropdown">
-      <button data-cmd="add">Yeni indirme ekle… <kbd>Ctrl+N</kbd></button><hr><button data-cmd="quit">Çıkış</button>
+      <button data-cmd="add">Yeni indirme ekle… <kbd>Ctrl+N</kbd></button>
+      <button data-cmd="addclip">Panodaki adresi ekle <kbd>Ctrl+V</kbd></button>
+      <button data-cmd="batch">Toplu indirme ekle…</button><hr>
+      <button data-cmd="openmain">İndirme klasörünü aç</button>
+      <button data-cmd="organize">Tamamlananları kategori klasörlerine taşı</button><hr>
+      <button data-cmd="quit">Çıkış <kbd>Ctrl+Q</kbd></button>
     </div></div>
     <div><button class="m">Dosya</button><div class="dropdown">
-      <button data-cmd="open">Aç</button><button data-cmd="openfolder">Klasörü aç</button><hr>
-      <button data-cmd="resume">Şimdi indir</button><button data-cmd="stop">İndirmeyi durdur</button><button data-cmd="delete">Kaldır <kbd>Del</kbd></button>
+      <button data-cmd="open">Aç <kbd>Enter</kbd></button><button data-cmd="openwith">Birlikte aç…</button><button data-cmd="openfolder">Klasörü aç</button><hr>
+      <button data-cmd="rename">Yeniden adlandır… <kbd>F2</kbd></button><button data-cmd="move">Başka klasöre taşı…</button>
+      <button data-cmd="copyurl">Adresi kopyala</button><button data-cmd="copyname">Dosya adını kopyala</button><hr>
+      <button data-cmd="resume">Şimdi indir</button><button data-cmd="stop">İndirmeyi durdur</button><button data-cmd="redownload">Yeniden indir</button>
+      <button data-cmd="delete">Kaldır <kbd>Del</kbd></button><hr>
+      <button data-cmd="info">İndirme bilgileri… <kbd>Alt+Enter</kbd></button><button data-cmd="properties">Windows dosya özellikleri</button>
     </div></div>
     <div><button class="m">İndirmeler</button><div class="dropdown">
-      <button data-cmd="stopall">Tümünü durdur</button><button data-cmd="delcompleted">Tamamlananları sil</button><hr>
+      <button data-cmd="resumeall">Tümünü sürdür</button><button data-cmd="stopall">Tümünü durdur</button><hr>
+      <button data-cmd="delcompleted">Tamamlananları listeden kaldır</button><button data-cmd="selectall">Tümünü seç <kbd>Ctrl+A</kbd></button><hr>
       <button data-cmd="find">Bul <kbd>Ctrl+F</kbd></button><button data-cmd="findnext">Sonrakini bul <kbd>F3</kbd></button><button data-cmd="searchsettings">Arama ayarları…</button><hr>
-      <button data-cmd="options">Seçenekler…</button>
+      <button data-cmd="speedlimit">Hız sınırı…</button>
+      <button data-cmd="options">Seçenekler… <kbd>Ctrl+,</kbd></button>
     </div></div>
     <div><button class="m">Görünüm</button><div class="dropdown">
-      <button data-cmd="togglecats">Kategorileri gizle/göster</button><button data-cmd="find">Arama çubuğunu göster</button>
+      <button data-cmd="togglecats">Kategorileri gizle/göster</button><button data-cmd="togglestatus">Durum çubuğunu gizle/göster</button><button data-cmd="find">Arama çubuğunu göster</button><hr>
+      <button data-cmd="theme-system">Tema: Windows'a uy</button><button data-cmd="theme-light">Tema: Açık</button><button data-cmd="theme-dark">Tema: Koyu</button>
     </div></div>
-    <div><button class="m">Yardım</button><div class="dropdown"><button data-cmd="about">Hakkında</button></div></div>
+    <div><button class="m">Yardım</button><div class="dropdown">
+      <button data-cmd="shortcuts">Klavye kısayolları</button><button data-cmd="exthelp">Tarayıcı eklentisi kurulumu</button>
+      <button data-cmd="opendata">Uygulama veri klasörünü aç</button><hr><button data-cmd="about">Hakkında</button>
+    </div></div>
   </nav>
 
   <div class="toolbar" id="toolbar"></div>
@@ -150,19 +191,21 @@
     <div class="listwrap" id="listwrap">
       <table>
         <colgroup><col style="width:28%"><col style="width:8%"><col style="width:12%"><col style="width:9%"><col style="width:10%"><col style="width:12%"><col style="width:21%"></colgroup>
-        <thead><tr><th>Dosya Adı</th><th>Boyut</th><th>Durum</th><th>Kalan süre</th><th>Hız</th><th>Son deneme</th><th>Açıklama</th></tr></thead>
+        <thead><tr id="heads"><th class="sortable" data-sort="fileName">Dosya Adı</th><th class="sortable" data-sort="size">Boyut</th><th class="sortable" data-sort="status">Durum</th><th>Kalan süre</th><th class="sortable" data-sort="speed">Hız</th><th class="sortable" data-sort="lastTry">Son deneme</th><th class="sortable" data-sort="description">Açıklama</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
       <div class="empty" id="empty" hidden>Henüz indirme yok. Tarayıcıdan bir dosya indirin ya da <b>URL Ekle</b>'ye tıklayın.</div>
     </div>
   </div>
 
-  <div class="statusbar"><span id="status">Hazır</span><span id="speed"></span><span id="count"></span></div>
+  <div class="statusbar" id="statusbar"><span id="status">Hazır</span><span id="speed"></span><span id="count"></span></div>
 
   <div class="ctx" id="ctx">
-    <button data-cmd="open">Aç</button><button data-cmd="openfolder">Klasörü aç</button><hr>
-    <button data-cmd="resume">Devam et</button><button data-cmd="stop">Durdur</button><hr>
-    <button data-cmd="refreshurl">İndirme adresini yenile…</button><button data-cmd="copyurl">Adresi kopyala</button><button data-cmd="delete">Sil</button>
+    <button data-cmd="open"><b>Aç</b></button><button data-cmd="openwith">Birlikte aç…</button><button data-cmd="openfolder">Klasörü aç</button><hr>
+    <button data-cmd="resume">Devam et</button><button data-cmd="stop">Durdur</button><button data-cmd="redownload">Yeniden indir</button><hr>
+    <button data-cmd="rename">Yeniden adlandır… <kbd>F2</kbd></button><button data-cmd="move">Başka klasöre taşı…</button><hr>
+    <button data-cmd="refreshurl">İndirme adresini yenile…</button><button data-cmd="copyurl">Adresi kopyala</button><button data-cmd="copyname">Dosya adını kopyala</button><hr>
+    <button data-cmd="delete">Sil <kbd>Del</kbd></button><button data-cmd="info">İndirme bilgileri…</button><button data-cmd="properties">Dosya özellikleri</button>
   </div>
 
   <!-- Add URL -->
@@ -227,20 +270,87 @@
   </form></dialog>
 
   <!-- Options -->
-  <dialog id="optDlg"><form method="dialog">
+  <dialog id="optDlg" class="wide"><form method="dialog">
     <div class="dtitle"><span>Seçenekler</span><button value="cancel">&#x2715;</button></div>
     <div class="dbody">
-      <label class="row" for="optFolder">Kayıt klasörü:</label>
-      <div class="fline"><input type="text" id="optFolder" spellcheck="false"><button class="btn" type="button" id="browse">Gözat…</button></div>
-      <label class="row" for="optConn" style="margin-top:10px">Bağlantı sayısı (parça):</label>
-      <input type="number" id="optConn" min="1" max="32" style="width:70px">
-      <label class="row" for="optActive" style="margin-top:10px">Aynı anda indirme sayısı (diğerleri sırada bekler):</label>
-      <input type="number" id="optActive" min="1" max="16" style="width:70px">
-      <label class="row" for="optLimit" style="margin-top:10px">Hız sınırı (KB/sn, 0 = sınırsız):</label>
-      <input type="number" id="optLimit" min="0" style="width:90px">
-      <label class="chk" style="margin-top:10px"><input type="checkbox" id="optAsk"> Tarayıcıdan yakalanan indirmeyi başlatmadan önce sor</label>
+      <div class="tabs" id="optTabs">
+        <button type="button" data-tab="general" class="on">Genel</button><button type="button" data-tab="folders">Klasörler ve kategoriler</button>
+        <button type="button" data-tab="conn">Bağlantı</button><button type="button" data-tab="browser">Tarayıcı</button><button type="button" data-tab="look">Görünüm</button>
+      </div>
+      <div class="tabpane" data-pane="general">
+        <label class="chk"><input type="checkbox" id="optAutostart"> Windows açılınca başlat (pencere açılmaz, sistem tepsisinde bekler)</label>
+        <label class="chk"><input type="checkbox" id="optAsk"> Tarayıcıdan yakalanan indirmeyi başlatmadan önce sor</label>
+        <div class="note">Pencereyi kapatmak programı kapatmaz; tepsi simgesinden yeniden açabilirsiniz. Tamamen kapatmak için Görevler → Çıkış.</div>
+      </div>
+      <div class="tabpane" data-pane="folders" hidden>
+        <label class="row" for="optFolder">Ana kayıt klasörü:</label>
+        <div class="fline"><input type="text" id="optFolder" spellcheck="false"><button class="btn" type="button" id="browse">Gözat…</button></div>
+        <label class="chk" style="margin-top:8px"><input type="checkbox" id="optOrganize"> İndirilenleri türüne göre alt klasörlere ayır (Video, Müzik, Belgeler…)</label>
+        <div class="note">Uzantılar boşlukla ayrılır. Uzantı listesi boş olan kategori, hiçbir yere uymayan dosyaları alır.</div>
+        <table class="cattable"><thead><tr><th style="width:24%">Kategori</th><th style="width:24%">Alt klasör</th><th>Uzantılar</th><th style="width:28px"></th></tr></thead><tbody id="catRows"></tbody></table>
+        <div class="fline" style="margin-top:6px;flex-wrap:wrap"><button class="btn" type="button" id="catAdd">Kategori ekle</button><button class="btn" type="button" id="catReset">Varsayılanlara dön</button><span style="flex:1"></span><button class="btn" type="button" data-cmd="organize">Mevcut dosyaları şimdi düzenle</button></div>
+      </div>
+      <div class="tabpane" data-pane="conn" hidden>
+        <label class="row" for="optConn">Bağlantı sayısı (parça, 1–32):</label>
+        <input type="number" id="optConn" min="1" max="32" style="width:70px">
+        <label class="row" for="optActive" style="margin-top:10px">Aynı anda indirme sayısı (diğerleri sırada bekler):</label>
+        <input type="number" id="optActive" min="1" max="16" style="width:70px">
+        <label class="row" for="optLimit" style="margin-top:10px">Hız sınırı (KB/sn, 0 = sınırsız):</label>
+        <input type="number" id="optLimit" min="0" style="width:90px">
+      </div>
+      <div class="tabpane" data-pane="browser" hidden>
+        <label class="row" for="optMin">Bundan küçük dosyaları tarayıcı kendisi indirsin (KB):</label>
+        <input type="number" id="optMin" min="0" style="width:90px">
+        <div class="note" style="margin-top:8px">Tarayıcının kendi indirme penceresinin açılmaması için eklentinin 2.3 sürümü gerekir (chrome://extensions → eklentide yenile düğmesi). Eklenti menüsündeki "Tarayıcının indirme penceresini gizle" açık olmalı.</div>
+        <button class="btn" type="button" data-cmd="exthelp">Eklenti kurulum adımları</button>
+      </div>
+      <div class="tabpane" data-pane="look" hidden>
+        <label class="row" for="optTheme">Tema:</label>
+        <select id="optTheme"><option value="system">Windows temasına uy (vurgu rengi dahil)</option><option value="light">Açık</option><option value="dark">Koyu</option></select>
+      </div>
       <div class="err" id="optErr"></div>
       <div class="actions"><button class="btn def" value="ok" id="optOk">Tamam</button><button class="btn" value="cancel">İptal</button></div>
+    </div>
+  </form></dialog>
+
+  <!-- Rename -->
+  <dialog id="renDlg"><form method="dialog">
+    <div class="dtitle"><span>Yeniden adlandır</span><button value="cancel">&#x2715;</button></div>
+    <div class="dbody">
+      <label class="row" for="renName">Yeni dosya adı:</label>
+      <input type="text" id="renName" spellcheck="false">
+      <div class="err" id="renErr"></div>
+      <div class="actions"><button class="btn def" value="ok" id="renOk">Tamam</button><button class="btn" value="cancel">İptal</button></div>
+    </div>
+  </form></dialog>
+
+  <!-- Batch add -->
+  <dialog id="batchDlg" class="wide"><form method="dialog">
+    <div class="dtitle"><span>Toplu indirme ekle</span><button value="cancel">&#x2715;</button></div>
+    <div class="dbody">
+      <label class="row" for="batchUrls">Her satıra bir adres:</label>
+      <textarea id="batchUrls" rows="10" style="width:100%;resize:vertical" spellcheck="false"></textarea>
+      <div class="err" id="batchErr"></div>
+      <div class="actions"><button class="btn def" value="ok" id="batchOk">İndirmeye başla</button><button class="btn" value="cancel">İptal</button></div>
+    </div>
+  </form></dialog>
+
+  <!-- Speed limit -->
+  <dialog id="limDlg"><form method="dialog">
+    <div class="dtitle"><span>Hız sınırı</span><button value="cancel">&#x2715;</button></div>
+    <div class="dbody">
+      <label class="row" for="limVal">Toplam hız sınırı (KB/sn, 0 = sınırsız):</label>
+      <input type="number" id="limVal" min="0" style="width:120px">
+      <div class="fline" style="margin-top:8px;flex-wrap:wrap"><button class="btn" type="button" data-lim="0">Sınırsız</button><button class="btn" type="button" data-lim="256">256 KB/sn</button><button class="btn" type="button" data-lim="1024">1 MB/sn</button><button class="btn" type="button" data-lim="5120">5 MB/sn</button></div>
+      <div class="actions"><button class="btn def" value="ok" id="limOk">Tamam</button><button class="btn" value="cancel">İptal</button></div>
+    </div>
+  </form></dialog>
+
+  <!-- Details -->
+  <dialog id="infoDlg" class="wide"><form method="dialog">
+    <div class="dtitle"><span>İndirme bilgileri</span><button value="ok">&#x2715;</button></div>
+    <div class="dbody"><div class="kv" id="infoBody"></div>
+      <div class="actions"><button class="btn" type="button" data-cmd="openfolder">Klasörü aç</button><button class="btn def" value="ok">Kapat</button></div>
     </div>
   </form></dialog>
 
@@ -314,7 +424,7 @@ const I = {
   folderOpen: '<path d="M1 4h5l1.5 1.5H15v8.5H1z" fill="#e8b84a"/><path d="M2.5 7.5H16L14 14H1z" fill="#f7d77e"/>',
 };
 const svg = (k, vb = 32) => `<svg viewBox="0 0 ${vb} ${vb}">${I[k]}</svg>`;
-const ft = { Compressed: ['#a26ac8', 'ZIP'], Documents: ['#2f6fde', 'DOC'], Music: ['#e0693b', '♪'], Programs: ['#5c6470', 'EXE'], Video: ['#d23b2e', '▶'], Other: ['#8a94a3', ''] };
+const ft = { Compressed: ['#a26ac8', 'ZIP'], Documents: ['#2f6fde', 'DOC'], Music: ['#e0693b', '♪'], Programs: ['#5c6470', 'EXE'], Video: ['#d23b2e', '▶'], Images: ['#1f9e8f', 'IMG'], Other: ['#8a94a3', ''] };
 const fileIcon = (cat) => {
   const [c, t] = ft[cat] || ft.Other;
   return `<svg viewBox="0 0 16 16"><path d="M3 1h7l3 3v11H3z" fill="#fff" stroke="${c}"/><path d="M10 1v3h3" fill="none" stroke="${c}"/><rect x="3" y="9" width="10" height="5" fill="${c}"/><text x="8" y="13.2" font-size="4.2" text-anchor="middle" fill="#fff" font-family="Segoe UI,Arial" font-weight="700">${t}</text></svg>`;
@@ -325,14 +435,64 @@ let downloads = [];
 let selected = new Set(); // ids
 let hits = []; let cursor = -1;
 let category = 'all';
-const EXT = { Compressed: /\.(zip|rar|7z|gz|tar|xz)$/i, Documents: /\.(pdf|docx?|xlsx?|pptx?|txt|epub)$/i, Music: /\.(mp3|wav|flac|m4a|ogg|opus|aac)$/i, Programs: /\.(exe|msi|iso|dmg|apk)$/i, Video: /\.(mp4|mkv|avi|mov|webm|flv)$/i };
-const CATS = { Compressed: 'Sıkıştırılmış', Documents: 'Belgeler', Music: 'Müzik', Programs: 'Programlar', Video: 'Video' };
+let cats = []; // from the app settings: [{ key, name, folder, exts }]
+let appSettings = {};
+let sortKey = localStorage.getItem('sortKey') || ''; let sortDir = +(localStorage.getItem('sortDir') || -1);
 const filters = {
   all: () => true, unfinished: (d) => d.status !== 'complete', finished: (d) => d.status === 'complete',
-  ...Object.fromEntries(Object.keys(EXT).map((k) => [k, (d) => d.cat === k])),
+  failed: (d) => d.status === 'error', queued: (d) => ['queued', 'confirm', 'paused'].includes(d.status),
 };
-const visible = () => downloads.filter(filters[category]);
+const catFilter = (k) => filters[k] || ((d) => d.cat === k);
+function sorted(list) {
+  if (!sortKey) return list;
+  const v = (d) => d[sortKey] ?? '';
+  return [...list].sort((a, b) => {
+    const x = v(a); const y = v(b);
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'tr', { numeric: true });
+    return c * sortDir;
+  });
+}
+const visible = () => sorted(downloads.filter(catFilter(category)));
 const sel = () => downloads.filter((d) => selected.has(d.id));
+
+async function loadSettings() {
+  try { appSettings = await api('settings'); cats = appSettings.categories || []; catSig = ''; applyTheme(); } catch {}
+}
+
+/* ---------- theme: follows Windows (dark/light and accent colour) unless chosen ---------- */
+let sysTheme = { dark: matchMedia('(prefers-color-scheme: dark)').matches, accent: null };
+function mix(hex, other, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const a = p(hex); const b = p(other);
+  return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+function applyTheme() {
+  const mode = appSettings.theme || 'system';
+  const dark = mode === 'dark' || (mode === 'system' && sysTheme.dark);
+  const root = document.documentElement;
+  root.dataset.theme = dark ? 'dark' : 'light';
+  const acc = mode === 'system' && /^#[0-9a-f]{6}$/i.test(sysTheme.accent || '') ? sysTheme.accent : null;
+  const props = ['--title1', '--title2', '--blue', '--sel', '--selline', '--hover', '--tool-hover', '--green'];
+  props.forEach((k) => root.style.removeProperty(k));
+  if (acc) {
+    const base = dark ? '#1a1c20' : '#ffffff';
+    root.style.setProperty('--title1', mix(acc, '#000000', dark ? 0.35 : 0.15));
+    root.style.setProperty('--title2', acc);
+    root.style.setProperty('--blue', dark ? mix(acc, '#ffffff', 0.25) : acc);
+    root.style.setProperty('--sel', mix(acc, base, dark ? 0.6 : 0.78));
+    root.style.setProperty('--selline', mix(acc, base, dark ? 0.35 : 0.5));
+    root.style.setProperty('--hover', mix(acc, base, dark ? 0.8 : 0.9));
+    root.style.setProperty('--tool-hover', mix(acc, base, dark ? 0.72 : 0.85));
+  }
+}
+async function pollTheme() {
+  try {
+    const t = await api('theme');
+    if (t.dark !== sysTheme.dark || t.accent !== sysTheme.accent) { sysTheme = t; applyTheme(); }
+  } catch {}
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', pollTheme);
+setInterval(pollTheme, 5000);
 
 /* ---------- toolbar ---------- */
 const tools = [['add', 'URL Ekle', 'add'], ['resume', 'Devam', 'resume'], ['stop', 'Durdur', 'stop'], ['stopall', 'Tümünü Durdur', 'stopall'], ['del', 'Sil', 'delete'], ['delc', 'Tamamlananları Sil', 'delcompleted'], 'sep', ['folder32', 'Klasörü Aç', 'openfolder'], ['opts', 'Seçenekler', 'options'], 'sep', ['find', 'Bul', 'find']];
@@ -342,16 +502,23 @@ $('toolbar').innerHTML = tools.map((t) => t === 'sep' ? '<span class="tb sep"></
 /* ---------- categories ---------- */
 let catSig = '';
 function renderCats() {
-  const counts = Object.keys(filters).map((k) => downloads.filter(filters[k]).length);
-  const sig = category + counts.join();
+  const keys = ['all', ...cats.map((c) => c.key), 'unfinished', 'finished', 'queued', 'failed'];
+  const counts = keys.map((k) => downloads.filter(catFilter(k)).length);
+  const sig = category + keys.join() + counts.join();
   if (sig === catSig) return; catSig = sig;
-  const item = (key, label, open) => `<div data-cat="${key}" class="${category === key ? 'on' : ''}">${svg(open ? 'folderOpen' : 'folder', 16)}<span>${label}</span><span class="n">${downloads.filter(filters[key]).length}</span></div>`;
-  $('catTree').innerHTML = `<li>${item('all', 'Tüm İndirmeler', true)}<ul>${Object.keys(CATS).map((k) => `<li>${item(k, CATS[k])}</li>`).join('')}</ul></li>
-    <li>${item('unfinished', 'Bitmemiş')}</li><li>${item('finished', 'Bitmiş')}</li>`;
+  const n = (k) => downloads.filter(catFilter(k)).length;
+  const item = (key, label, open) => `<div data-cat="${esc(key)}" class="${category === key ? 'on' : ''}">${svg(open ? 'folderOpen' : 'folder', 16)}<span>${esc(label)}</span><span class="n">${n(key) || ''}</span></div>`;
+  $('catTree').innerHTML = `<li>${item('all', 'Tüm İndirmeler', true)}<ul>${cats.map((c) => `<li>${item(c.key, c.name)}</li>`).join('')}</ul></li>
+    <li>${item('unfinished', 'Bitmemiş')}</li><li>${item('finished', 'Bitmiş')}</li><li>${item('queued', 'Bekleyen / duraklatılan')}</li><li>${item('failed', 'Hatalı')}</li>`;
 }
 $('catTree').addEventListener('click', (e) => {
   const el = e.target.closest('[data-cat]'); if (!el) return;
-  category = el.dataset.cat; hits = []; cursor = -1; selected.clear(); renderCats(); render();
+  category = el.dataset.cat; hits = []; cursor = -1; selected.clear(); renderCats(); render(true);
+});
+$('catTree').addEventListener('dblclick', (e) => {
+  // Double-clicking a category opens its folder.
+  const el = e.target.closest('[data-cat]'); if (!el) return;
+  api('opencat', { key: el.dataset.cat }).catch((err) => msg(err.message));
 });
 
 /* ---------- list ---------- */
@@ -363,13 +530,19 @@ function statusCell(d) {
   if (d.status === 'downloading') return `<span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span>${d.size ? pct.toFixed(1) + '%' : fmtSize(d.downloaded)}`;
   return (d.size && d.status === 'paused' ? `<span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span>` : '') + (STATUS[d.status] || d.status);
 }
-function render() {
+let rowsSig = '';
+function render(force) {
   const list = visible();
   const curId = hits[cursor]?.id;
+  // Rebuilding the rows under the mouse breaks double-clicks, so only touch the DOM when something changed.
+  const sig = JSON.stringify([curId, [...selected], list.map((d) => [d.id, d.status, d.downloaded, d.speed, d.size, d.fileName, d.description, d.lastTry])]);
+  if (sig !== rowsSig || force) {
+  rowsSig = sig;
   $('rows').innerHTML = list.map((d) => {
     const cls = [selected.has(d.id) && 'sel', curId === d.id && 'cur'].filter(Boolean).join(' ');
     return `<tr data-id="${d.id}" class="${cls}"><td class="fn"><div>${fileIcon(d.cat)}<span title="${esc(d.fileName)}">${esc(d.fileName || d.url)}</span></div></td><td>${fmtSize(d.size)}</td><td>${statusCell(d)}</td><td>${d.status === 'downloading' ? fmtEta(d.eta) : ''}</td><td>${d.status === 'downloading' ? fmtRate(d.speed) : ''}</td><td>${fmtDate(d.lastTry)}</td><td title="${esc(d.description)}">${esc(d.description || d.formatLabel)}</td></tr>`;
   }).join('');
+  }
   $('empty').hidden = list.length > 0;
   $('count').textContent = `${list.length} öğe`;
   const total = downloads.reduce((a, d) => a + (d.status === 'downloading' ? d.speed : 0), 0);
@@ -378,14 +551,20 @@ function render() {
 }
 function updateButtons() {
   const s = sel();
-  const can = { resume: s.some((d) => d.status !== 'complete' && d.status !== 'downloading'), stop: s.some((d) => ['downloading', 'starting', 'queued', 'merging'].includes(d.status)), delete: s.length > 0, openfolder: s.length === 1, refreshurl: s.length === 1 && s[0].kind === 'http' && s[0].status !== 'complete', open: s.length === 1 && s[0].status === 'complete' };
+  const one = s.length === 1 ? s[0] : null; const done = one?.status === 'complete';
+  const can = {
+    resume: s.some((d) => d.status !== 'complete' && d.status !== 'downloading'), stop: s.some((d) => ['downloading', 'starting', 'queued', 'merging'].includes(d.status)),
+    delete: s.length > 0, openfolder: !!one, refreshurl: !!one && one.kind === 'http' && !done, open: done, openwith: done, properties: done,
+    rename: !!one && (done || !one.path), move: s.length > 0 && s.every((d) => d.status === 'complete'), copyurl: !!one, copyname: !!one, info: !!one,
+    redownload: !!one && one.kind === 'http' && done,
+  };
   document.querySelectorAll('[data-cmd]').forEach((b) => { if (b.dataset.cmd in can) b.disabled = !can[b.dataset.cmd]; });
 }
 
 async function refresh() {
   try {
     const { items } = await api('list');
-    downloads = items.map((d) => ({ ...d, cat: Object.keys(EXT).find((k) => EXT[k].test(d.fileName)) || 'Other' }));
+    downloads = items.map((d) => ({ ...d, cat: d.category || 'Other' }));
     const ids = new Set(downloads.map((d) => d.id));
     for (const id of [...selected]) if (!ids.has(id)) selected.delete(id);
     hits = hits.map((h) => downloads.find((d) => d.id === h.id)).filter(Boolean);
@@ -394,6 +573,19 @@ async function refresh() {
     pairNext();
   } catch { setStatus('Uygulamaya bağlanılamadı'); }
 }
+
+function renderHeads() {
+  document.querySelectorAll('#heads th[data-sort]').forEach((th) => {
+    th.querySelector('.arrow')?.remove();
+    if (th.dataset.sort === sortKey) th.insertAdjacentHTML('beforeend', `<span class="arrow">${sortDir > 0 ? '▲' : '▼'}</span>`);
+  });
+}
+$('heads').addEventListener('click', (e) => {
+  const th = e.target.closest('th[data-sort]'); if (!th) return;
+  if (sortKey === th.dataset.sort) { if (sortDir > 0) sortDir = -1; else { sortKey = ''; } } else { sortKey = th.dataset.sort; sortDir = 1; }
+  localStorage.setItem('sortKey', sortKey); localStorage.setItem('sortDir', sortDir);
+  renderHeads(); render(true);
+});
 
 /* ---------- pairing with a browser extension ---------- */
 async function pairNext() {
@@ -419,7 +611,7 @@ async function askNext() {
   asking = d.id;
   const s = await api('settings').catch(() => ({ folder: '' }));
   let host = ''; try { host = new URL(d.url).hostname; } catch {}
-  $('askUrl').value = d.url; $('askName').value = d.fileName; $('askFolder').value = d.folder || s.folder;
+  $('askUrl').value = d.url; $('askName').value = d.fileName; $('askFolder').value = d.targetFolder || d.folder || s.folder;
   $('askInfo').textContent = [d.size ? 'Boyut: ' + fmtSize(d.size) : 'Boyut: bilinmiyor', host && 'Kaynak: ' + host].filter(Boolean).join('  ·  ');
   $('askNever').checked = false;
   $('askDlg').showModal(); $('askName').focus();
@@ -441,9 +633,15 @@ $('askDlg').addEventListener('click', (e) => { const b = e.target.closest('[data
 $('askDlg').addEventListener('cancel', (e) => { e.preventDefault(); answerAsk('cancel'); }); // Esc
 setInterval(refresh, 700);
 
+let lastClick = { id: '', t: 0 };
 $('rows').addEventListener('click', (e) => {
   const tr = e.target.closest('tr'); if (!tr) return;
   const id = tr.dataset.id;
+  // Our own double-click detection: works even if the list was refreshed between the two clicks.
+  const now = performance.now();
+  const dbl = !e.ctrlKey && !e.shiftKey && lastClick.id === id && now - lastClick.t < 500;
+  lastClick = dbl ? { id: '', t: 0 } : { id, t: now };
+  if (dbl) { selected = new Set([id]); render(); activate(id); return; }
   if (e.ctrlKey) selected.has(id) ? selected.delete(id) : selected.add(id);
   else if (e.shiftKey && selected.size) {
     const ids = visible().map((d) => d.id); const a = ids.indexOf([...selected].pop()); const b = ids.indexOf(id);
@@ -453,12 +651,13 @@ $('rows').addEventListener('click', (e) => {
   const d = downloads.find((x) => x.id === id);
   setStatus(d.status === 'error' ? 'Hata: ' + d.error : d.url);
 });
-$('rows').addEventListener('dblclick', (e) => {
-  const tr = e.target.closest('tr'); if (!tr) return;
-  selected = new Set([tr.dataset.id]);
-  const d = downloads.find((x) => x.id === tr.dataset.id);
-  if (d.status === 'complete') commands.open(); else if (d.status !== 'downloading') commands.resume();
-});
+function activate(id) {
+  const d = downloads.find((x) => x.id === id); if (!d) return;
+  if (d.status === 'complete') commands.open();
+  else if (d.status === 'confirm') { asking = null; askNext(); }
+  else if (d.status === 'downloading' || d.status === 'starting') commands.info();
+  else commands.resume();
+}
 $('listwrap').addEventListener('contextmenu', (e) => {
   e.preventDefault();
   const tr = e.target.closest('tr'); if (!tr) return;
@@ -506,10 +705,25 @@ $('delOk').addEventListener('click', async () => {
   await api('remove', { ids: [...selected], deleteFile: $('delFile').checked }).catch((e) => msg(e.message));
   selected.clear(); refresh();
 });
-async function openOptions() {
-  const s = await api('settings');
+function catRow(c = { key: '', name: '', folder: '', exts: '' }) {
+  return `<tr data-key="${esc(c.key)}"><td><input type="text" class="cn" value="${esc(c.name)}"></td><td><input type="text" class="cf" value="${esc(c.folder)}"></td><td><input type="text" class="ce" value="${esc(c.exts)}" spellcheck="false"></td><td><button class="x" type="button" title="Kategoriyi sil" data-catdel>&#x2715;</button></td></tr>`;
+}
+function showTab(name) {
+  document.querySelectorAll('#optTabs [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('#optDlg [data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== name; });
+}
+$('optTabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
+$('catRows').addEventListener('click', (e) => { if (e.target.closest('[data-catdel]')) e.target.closest('tr').remove(); });
+$('catAdd').addEventListener('click', () => { $('catRows').insertAdjacentHTML('beforeend', catRow()); $('catRows').lastElementChild.querySelector('input').focus(); });
+let resetCats = false;
+$('catReset').addEventListener('click', () => { resetCats = true; $('catRows').innerHTML = '<tr><td colspan="4" class="note">Tamam\'a basınca varsayılan kategoriler geri yüklenir.</td></tr>'; });
+async function openOptions(tab = 'general') {
+  const s = await api('settings'); appSettings = s; resetCats = false;
   $('optFolder').value = s.folder; $('optConn').value = s.connections; $('optErr').textContent = '';
   $('optActive').value = s.maxActive; $('optLimit').value = s.speedLimit; $('optAsk').checked = s.askBefore;
+  $('optAutostart').checked = s.autostart; $('optOrganize').checked = s.organize; $('optMin').value = s.minCaptureKb; $('optTheme').value = s.theme || 'system';
+  $('catRows').innerHTML = (s.categories || []).map(catRow).join('');
+  showTab(tab);
   $('optDlg').showModal();
 }
 $('browse').addEventListener('click', async () => {
@@ -518,12 +732,54 @@ $('browse').addEventListener('click', async () => {
 });
 $('optOk').addEventListener('click', async (e) => {
   e.preventDefault();
+  const categories = resetCats ? [] : [...$('catRows').querySelectorAll('tr[data-key]')].map((tr) => ({
+    key: tr.dataset.key || tr.querySelector('.cn').value.trim(), name: tr.querySelector('.cn').value.trim(),
+    folder: tr.querySelector('.cf').value.trim(), exts: tr.querySelector('.ce').value.trim(),
+  })).filter((c) => c.name);
   try {
-    const s = await api('settings', { folder: $('optFolder').value, connections: +$('optConn').value || 16, maxActive: +$('optActive').value || 4, speedLimit: Math.max(0, +$('optLimit').value || 0), askBefore: $('optAsk').checked });
-    if (s.folder !== $('optFolder').value) { $('optErr').textContent = 'Bu klasör bulunamadı.'; return; }
+    const s = await api('settings', {
+      folder: $('optFolder').value, connections: +$('optConn').value || 16, maxActive: +$('optActive').value || 4,
+      speedLimit: Math.max(0, +$('optLimit').value || 0), askBefore: $('optAsk').checked, autostart: $('optAutostart').checked,
+      organize: $('optOrganize').checked, minCaptureKb: Math.max(0, +$('optMin').value || 0), theme: $('optTheme').value, categories,
+    });
+    appSettings = s; cats = s.categories || []; catSig = ''; applyTheme(); refresh();
+    if (s.folder !== $('optFolder').value) { showTab('folders'); $('optErr').textContent = 'Bu klasör bulunamadı.'; return; }
     $('optDlg').close();
   } catch (err) { $('optErr').textContent = err.message; }
 });
+
+/* ---------- rename / batch / speed limit / details ---------- */
+$('renOk').addEventListener('click', async (e) => {
+  e.preventDefault();
+  const d = sel()[0]; if (!d) return $('renDlg').close();
+  try { await api('rename', { id: d.id, name: $('renName').value.trim() }); $('renDlg').close(); refresh(); } catch (err) { $('renErr').textContent = err.message; }
+});
+$('batchOk').addEventListener('click', async (e) => {
+  e.preventDefault();
+  const urls = $('batchUrls').value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//i.test(u));
+  if (!urls.length) { $('batchErr').textContent = 'Geçerli bir http(s) adresi bulunamadı.'; return; }
+  let fail = 0;
+  for (const url of urls) await api('add', { url }).catch(() => { fail++; });
+  $('batchDlg').close(); refresh();
+  setStatus(`${urls.length - fail} indirme eklendi` + (fail ? `, ${fail} eklenemedi` : ''));
+});
+$('limDlg').addEventListener('click', (e) => { const b = e.target.closest('[data-lim]'); if (b) $('limVal').value = b.dataset.lim; });
+$('limOk').addEventListener('click', async () => { await api('settings', { speedLimit: Math.max(0, +$('limVal').value || 0) }).catch((e) => msg(e.message)); setStatus('Hız sınırı güncellendi'); });
+const STATUS_TEXT = { complete: 'Tamamlandı', error: 'Hata', downloading: 'İndiriliyor', ...STATUS };
+function showInfo() {
+  const d = sel()[0]; if (!d) return;
+  const pct = d.size ? ((d.downloaded / d.size) * 100).toFixed(1) + '%' : '';
+  const catName = cats.find((c) => c.key === d.cat)?.name || '';
+  const rows = [
+    ['Dosya adı', d.fileName], ['Durum', (STATUS_TEXT[d.status] || d.status) + (d.error ? ' — ' + d.error : '')],
+    ['Boyut', fmtSize(d.size) || 'bilinmiyor'], ['İndirilen', `${fmtSize(d.downloaded) || '0'} ${pct}`],
+    ['Kategori', catName], ['Konum', d.path || d.targetFolder || d.folder], ['Adres', d.url], ['Kaynak sayfa', d.parentPage],
+    ['Referer', d.referer], ['Bağlantı sayısı', d.connections || ''], ['Biçim', d.formatLabel], ['Açıklama', d.description],
+    ['Eklendi', d.added ? new Date(d.added * 1000).toLocaleString('tr-TR') : ''], ['Son deneme', d.lastTry ? new Date(d.lastTry * 1000).toLocaleString('tr-TR') : ''],
+  ].filter(([, v]) => v !== '' && v != null);
+  $('infoBody').innerHTML = rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join('');
+  $('infoDlg').showModal();
+}
 
 /* ---------- search (IDM logic in search.js) ---------- */
 function loadSearch() {
@@ -570,7 +826,28 @@ const commands = {
   delcompleted: async () => { await api('removecompleted', {}); refresh(); },
   open: () => sel()[0] && api('open', { id: sel()[0].id }).catch((e) => msg(e.message)),
   openfolder: () => sel()[0] && api('open', { id: sel()[0].id, folder: true }).catch((e) => msg(e.message)),
-  copyurl: () => sel()[0] && navigator.clipboard.writeText(sel()[0].url),
+  copyurl: () => sel()[0] && navigator.clipboard.writeText(sel()[0].url).then(() => setStatus('Adres panoya kopyalandı')),
+  copyname: () => sel()[0] && navigator.clipboard.writeText(sel()[0].fileName).then(() => setStatus('Dosya adı panoya kopyalandı')),
+  openwith: () => sel()[0] && api('openwith', { id: sel()[0].id }).catch((e) => msg(e.message)),
+  properties: () => sel()[0] && api('properties', { id: sel()[0].id }).catch((e) => msg(e.message)),
+  rename: () => { const d = sel()[0]; if (!d) return; $('renName').value = d.fileName; $('renErr').textContent = ''; $('renDlg').showModal(); const i = d.fileName.lastIndexOf('.'); $('renName').setSelectionRange(0, i > 0 ? i : d.fileName.length); },
+  move: async () => { try { const { moved } = await api('move', { ids: ids() }); if (moved) setStatus(`${moved} dosya taşındı`); refresh(); } catch (e) { msg(e.message); } },
+  redownload: async () => { await api('redownload', { ids: ids() }).catch((e) => msg(e.message)); refresh(); },
+  resumeall: async () => { await api('resumeall', {}); refresh(); },
+  organize: async () => {
+    try { const { moved } = await api('organize', {}); msg(moved ? `${moved} dosya kategori klasörlerine taşındı.` : 'Taşınacak dosya yok: tamamlanan indirmeler zaten kategori klasörlerinde ya da ana klasörde değil.', 'Klasörlere düzenle'); refresh(); } catch (e) { msg(e.message); }
+  },
+  openmain: () => api('opencat', { key: 'all' }).catch((e) => msg(e.message)),
+  opendata: () => api('opendata', {}),
+  addclip: async () => { try { const t = (await navigator.clipboard.readText()).trim(); openAdd(/^https?:\/\//i.test(t) ? t : ''); } catch { openAdd(); } },
+  batch: () => { $('batchUrls').value = ''; $('batchErr').textContent = ''; $('batchDlg').showModal(); $('batchUrls').focus(); },
+  speedlimit: () => { $('limVal').value = appSettings.speedLimit || 0; $('limDlg').showModal(); },
+  info: showInfo,
+  selectall: () => { selected = new Set(visible().map((d) => d.id)); render(); },
+  togglestatus: () => { $('statusbar').classList.toggle('hidden'); localStorage.setItem('hideStatus', $('statusbar').classList.contains('hidden') ? '1' : ''); },
+  'theme-system': () => setTheme('system'), 'theme-light': () => setTheme('light'), 'theme-dark': () => setTheme('dark'),
+  shortcuts: () => msg('Ctrl+N  yeni indirme\nCtrl+V  panodaki adresi ekle\nEnter / çift tık  aç (bitmemişse devam ettir)\nF2  yeniden adlandır\nAlt+Enter  indirme bilgileri\nDel  sil\nCtrl+A  tümünü seç\nCtrl+F / F3  bul / sonraki\nCtrl+,  seçenekler\nCtrl+Q  çıkış', 'Klavye kısayolları'),
+  exthelp: () => msg('1) Chrome/Edge: chrome://extensions (edge://extensions) sayfasını açın.\n2) Sağ üstten Geliştirici modunu açın.\n3) "Paketlenmemiş öğe yükle" ile programın kurulu olduğu klasördeki "extension" klasörünü seçin. Zaten yüklüyse eklentideki yenile (⟳) düğmesine basın.\n4) Eklenti simgesine tıklayın: "İndirmeleri yakala" ve "Tarayıcının indirme penceresini gizle" açık olsun.\n\nIDM gibi başka bir indirme yöneticisinin tarayıcı eklentisi de açıksa iki program aynı indirmeyi yakalamaya çalışır; birini kapatın.', 'Tarayıcı eklentisi'),
   refreshurl: async () => {
     const d = sel()[0]; if (!d) return;
     try {
@@ -580,13 +857,16 @@ const commands = {
         : 'Bu indirmenin kaynak sayfası bilinmiyor. Yeni bağlantıyı tarayıcıdan indirin ya da URL Ekle ile yapıştırın; bu indirme kaldığı yerden devam eder.', 'İndirme adresini yenile');
     } catch (e) { msg(e.message); }
   },
-  options: openOptions,
+  options: () => openOptions(),
   find: showBar, findnext: findNext, searchsettings: openSearchSettings,
   closebar: () => { $('bar').hidden = true; },
   togglecats: () => { const c = $('cats'); c.style.display = c.style.display === 'none' ? '' : 'none'; },
-  about: () => msg('Download Manager 2.0\nDinamik parçalı indirme (32 bağlantıya kadar). Tarayıcı eklentisi indirmeleri ve sayfalardaki video/ses akışlarını yakalar.'),
+  about: () => msg('Download Manager 2.3\nDinamik parçalı indirme (32 bağlantıya kadar), türüne göre klasörlere ayırma, kuyruk ve hız sınırı. Tarayıcı eklentisi indirmeleri ve sayfalardaki video/ses akışlarını yakalar.'),
   quit: () => api('quit', {}),
 };
+async function setTheme(theme) {
+  try { appSettings = await api('settings', { theme }); applyTheme(); } catch (e) { msg(e.message); }
+}
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#ctx')) $('ctx').style.display = 'none';
   const top = e.target.closest('button.m');
@@ -603,6 +883,11 @@ document.addEventListener('keydown', (e) => {
   else if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); openAdd(); }
   else if (e.ctrlKey && e.key.toLowerCase() === 'a' && !inField) { e.preventDefault(); selected = new Set(visible().map((d) => d.id)); render(); }
   else if (e.key === 'F3') { e.preventDefault(); findNext(); }
+  else if (e.ctrlKey && e.key.toLowerCase() === 'q') { e.preventDefault(); commands.quit(); }
+  else if (e.ctrlKey && e.key === ',') { e.preventDefault(); commands.options(); }
+  else if (e.key === 'F2' && !inField) { e.preventDefault(); if (sel().length === 1) commands.rename(); }
+  else if (e.key === 'Enter' && e.altKey && !inField) { e.preventDefault(); commands.info(); }
+  else if (e.key === 'Enter' && !inField && sel().length === 1) { e.preventDefault(); activate(sel()[0].id); }
   else if (e.key === 'Delete' && !inField) commands.delete();
   else if (e.key === 'Escape' && e.target === $('q')) $('bar').hidden = true;
 });
@@ -614,7 +899,9 @@ document.addEventListener('paste', (e) => {
 });
 document.addEventListener('contextmenu', (e) => { if (!e.target.closest('#listwrap') && !e.target.matches('input')) e.preventDefault(); });
 
-refresh();
+if (localStorage.getItem('hideStatus')) $('statusbar').classList.add('hidden');
+renderHeads();
+loadSettings().then(pollTheme).then(refresh);
 </script>
 </body>
 </html>

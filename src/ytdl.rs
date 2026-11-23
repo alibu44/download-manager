@@ -110,7 +110,8 @@ async fn kill_tree(pid: Option<u32>) {
 pub async fn run(m: &Arc<Manager>, id: &str, stop: &CancellationToken) -> Result<(), DlErr> {
     let it = m.get(id).ok_or_else(|| DlErr::Fail("removed".into()))?;
     let fmt = it.format.clone().unwrap_or(Value::Null);
-    let folder = PathBuf::from(m.settings().folder);
+    let audio = fmt["merge"].is_null() && fmt["height"].as_u64() == Some(0) && it.format_label.contains("ses");
+    let folder: PathBuf = m.settings().target_folder(&it.folder, if audio { "a.m4a" } else { "" }, !audio);
     std::fs::create_dir_all(&folder)?;
     m.with(id, |x| x.status = "downloading".into());
 

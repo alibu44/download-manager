@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <style>
+  [hidden] { display:none !important; }
   body { margin:0; width:300px; font:13px/1.4 "Segoe UI", system-ui, sans-serif; color:#1b1b1b; background:#fff; }
   header { display:flex; align-items:center; gap:8px; padding:10px 12px; background:linear-gradient(#3e6fb6,#2b5797); color:#fff; font-weight:600; }
   header img { width:20px; height:20px; }
@@ -30,6 +31,7 @@
   <main>
     <div class="row"><span><span class="dot" id="dot"></span><span id="state">Kontrol ediliyor…</span></span></div>
     <label class="row"><span>İndirmeleri yakala</span><input type="checkbox" id="enabled"></label>
+    <label class="row" id="hideRow"><span>Tarayıcının indirme penceresini gizle</span><input type="checkbox" id="hideUi"></label>
     <h2 id="mediaHead" hidden>Bu sayfada yakalanan medya</h2>
     <div class="list" id="media"></div>
     <button class="wide" id="page">Bu sayfadaki videoyu indir</button>

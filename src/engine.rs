@@ -184,10 +184,47 @@ pub struct Item {
     pub folder: String,
 }
 
+/// A download category: files whose extension is listed go to `folder` under the save folder.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Category {
+    pub key: String,
+    pub name: String,
+    pub folder: String,
+    /// Space separated, without dots. Empty for the catch-all "Other" category.
+    pub exts: String,
+}
+
+impl Default for Category {
+    fn default() -> Self { Category { key: String::new(), name: String::new(), folder: String::new(), exts: String::new() } }
+}
+
+pub fn default_categories() -> Vec<Category> {
+    let c = |key: &str, name: &str, exts: &str| Category { key: key.into(), name: name.into(), folder: name.into(), exts: exts.into() };
+    vec![
+        c("Compressed", "Sıkıştırılmış", "zip rar 7z gz tgz bz2 xz tar zst cab arj lzh z"),
+        c("Documents", "Belgeler", "pdf doc docx xls xlsx ppt pptx odt ods odp rtf txt csv epub mobi djvu md"),
+        c("Music", "Müzik", "mp3 wav flac m4a ogg opus aac wma ape alac mid"),
+        c("Programs", "Programlar", "exe msi msix appx appxbundle bat cmd ps1 apk jar iso img dmg deb rpm appimage"),
+        c("Video", "Video", "mp4 mkv avi mov webm flv m4v wmv mpg mpeg 3gp ts vob"),
+        c("Images", "Resimler", "jpg jpeg png gif webp bmp svg tif tiff ico heic avif psd raw"),
+        c("Other", "Diğer", ""),
+    ]
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub folder: String,
+    /// Sort new downloads into category subfolders of `folder` (Video, Müzik, Belgeler...).
+    pub organize: bool,
+    pub categories: Vec<Category>,
+    /// Start with Windows, in the tray.
+    pub autostart: bool,
+    /// "system", "light" or "dark".
+    pub theme: String,
+    /// Browser downloads smaller than this (KB) stay in the browser.
+    pub min_capture_kb: u64,
     pub connections: u32,
     /// Downloads running at once; the rest wait as "queued".
     pub max_active: u32,
@@ -203,7 +240,32 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings { folder: home_dir().join("Downloads").to_string_lossy().into_owned(), connections: 16,
-                   max_active: 4, speed_limit: 0, ask_before: true, extension_origins: Vec::new(), v: 2 }
+                   max_active: 4, speed_limit: 0, ask_before: true, extension_origins: Vec::new(), v: 3,
+                   organize: true, categories: default_categories(), autostart: true, theme: "system".into(),
+                   min_capture_kb: 1024 }
+    }
+}
+
+impl Settings {
+    /// Category of a file name; `video` is a hint for yt-dlp items whose name is not known yet.
+    pub fn category_of(&self, name: &str, video: bool) -> Option<&Category> {
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+        let by_ext = (!ext.is_empty()).then(|| self.categories.iter()
+            .find(|c| c.exts.split_whitespace().any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(&ext)))).flatten();
+        by_ext
+            .or_else(|| video.then(|| self.categories.iter().find(|c| c.key == "Video")).flatten())
+            .or_else(|| self.categories.iter().find(|c| c.exts.trim().is_empty()))
+    }
+
+    /// Where a download is saved: the folder chosen for it, else the save folder, in its category subfolder.
+    pub fn target_folder(&self, chosen: &str, name: &str, video: bool) -> PathBuf {
+        if !chosen.is_empty() { return PathBuf::from(chosen); }
+        let base = PathBuf::from(&self.folder);
+        if !self.organize { return base; }
+        match self.category_of(name, video).map(|c| safe_name(&c.folder)).filter(|f| !f.is_empty() && f != "download") {
+            Some(sub) => base.join(sub),
+            None => base,
+        }
     }
 }
 
@@ -320,6 +382,26 @@ impl Manager {
             s.connections = (c as u32).clamp(1, MAX_CONNECTIONS);
         }
         if let Some(a) = new.get("askBefore").and_then(Value::as_bool) { s.ask_before = a; }
+        if let Some(a) = new.get("organize").and_then(Value::as_bool) { s.organize = a; }
+        if let Some(a) = new.get("autostart").and_then(Value::as_bool) { s.autostart = a; crate::sys::set_autostart(a); }
+        if let Some(t) = new.get("theme").and_then(Value::as_str) {
+            if matches!(t, "system" | "light" | "dark") { s.theme = t.to_owned(); }
+        }
+        if let Some(k) = new.get("minCaptureKb").and_then(Value::as_u64) { s.min_capture_kb = k.min(1024 * 1024); }
+        if let Some(c) = new.get("categories") {
+            if c.as_array().is_some_and(|a| a.is_empty()) {
+                s.categories = default_categories();
+            } else if let Ok(mut cats) = serde_json::from_value::<Vec<Category>>(c.clone()) {
+                cats.retain(|c| !c.name.trim().is_empty());
+                for c in &mut cats {
+                    if c.key.is_empty() { c.key = c.name.clone(); }
+                    if c.folder.trim().is_empty() { c.folder = c.name.clone(); }
+                    c.exts = c.exts.split([' ', ',', ';']).map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+                        .filter(|e| !e.is_empty()).collect::<Vec<_>>().join(" ");
+                }
+                if !cats.is_empty() { s.categories = cats; }
+            }
+        }
         if let Some(l) = new.get("speedLimit").and_then(Value::as_u64) {
             s.speed_limit = l;
             self.limiter.rate.store(l * 1024, Relaxed);
@@ -336,6 +418,7 @@ impl Manager {
 
     // ---------- public API ----------
     pub fn list(&self) -> Vec<Value> {
+        let s = self.settings();
         let items = self.items.lock().unwrap();
         let mut all: Vec<&Item> = items.values().collect();
         all.sort_by(|a, b| b.added.total_cmp(&a.added));
@@ -343,9 +426,93 @@ impl Manager {
             let mut v = serde_json::to_value(it).unwrap_or(Value::Null);
             if let Some(o) = v.as_object_mut() {
                 o.remove("headers"); o.remove("parts"); o.remove("validator");
+                let video = it.kind == "ytdl" && !it.format_label.contains("ses");
+                let name = if it.path.is_empty() { it.file_name.as_str() } else { it.path.as_str() };
+                o.insert("category".into(), s.category_of(name, video).map(|c| c.key.clone()).unwrap_or_default().into());
+                if it.path.is_empty() {
+                    o.insert("targetFolder".into(), s.target_folder(&it.folder, &it.file_name, video).to_string_lossy().into_owned().into());
+                }
             }
             v
         }).collect()
+    }
+
+    /// Moves finished downloads that sit directly in the save folder into their category subfolders.
+    /// Returns how many files were moved.
+    pub fn organize_completed(&self) -> usize {
+        let s = self.settings();
+        let base = PathBuf::from(&s.folder);
+        let mut moved = 0;
+        {
+            let mut items = self.items.lock().unwrap();
+            for it in items.values_mut().filter(|i| i.status == "complete" && !i.path.is_empty()) {
+                let p = PathBuf::from(&it.path);
+                if p.parent() != Some(base.as_path()) || !p.is_file() { continue; }
+                let mut org = s.clone();
+                org.organize = true;
+                let folder = org.target_folder("", &it.file_name, it.kind == "ytdl");
+                if folder == base || std::fs::create_dir_all(&folder).is_err() { continue; }
+                let dest = unique_path(&folder, &it.file_name);
+                if std::fs::rename(&p, &dest).is_ok() {
+                    it.path = dest.to_string_lossy().into_owned();
+                    it.file_name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    moved += 1;
+                }
+            }
+        }
+        self.save();
+        moved
+    }
+
+    /// Renames a finished file on disk (or just the planned name of an unstarted one).
+    pub fn rename(&self, id: &str, name: &str) -> Result<(), String> {
+        let name = safe_name(name);
+        let mut items = self.items.lock().unwrap();
+        let it = items.get_mut(id).ok_or("Not found")?;
+        if it.path.is_empty() { it.file_name = name; it.name_fixed = true; drop(items); self.save(); return Ok(()); }
+        if it.status != "complete" { return Err("İndirme sürerken dosya adı değiştirilemez".into()); }
+        let p = PathBuf::from(&it.path);
+        let dest = p.with_file_name(&name);
+        if dest.exists() { return Err("Bu adda bir dosya zaten var".into()); }
+        std::fs::rename(&p, &dest).map_err(|e| e.to_string())?;
+        it.path = dest.to_string_lossy().into_owned();
+        it.file_name = name;
+        drop(items);
+        self.save();
+        Ok(())
+    }
+
+    /// Moves a finished file to another folder.
+    pub fn move_to(&self, id: &str, folder: &str) -> Result<(), String> {
+        let mut items = self.items.lock().unwrap();
+        let it = items.get_mut(id).ok_or("Not found")?;
+        if !Path::new(folder).is_dir() { return Err("Klasör bulunamadı".into()); }
+        if it.path.is_empty() { it.folder = folder.to_owned(); drop(items); self.save(); return Ok(()); }
+        if it.status != "complete" { return Err("İndirme sürerken dosya taşınamaz".into()); }
+        let dest = unique_path(Path::new(folder), &it.file_name);
+        let src = PathBuf::from(&it.path);
+        if std::fs::rename(&src, &dest).is_err() {
+            // Another drive: copy, then delete.
+            std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&src);
+        }
+        it.path = dest.to_string_lossy().into_owned();
+        it.file_name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        drop(items);
+        self.save();
+        Ok(())
+    }
+
+    /// Starts a finished download again from scratch (same address, new file).
+    pub fn redownload(self: &Arc<Self>, id: &str) {
+        if self.workers.lock().unwrap().contains_key(id) { return; }
+        let ok = self.with(id, |it| {
+            if it.kind != "http" { return false; }
+            it.path.clear(); it.parts.clear(); it.downloaded = 0; it.validator.clear();
+            it.status = "paused".into();
+            true
+        });
+        if ok == Some(true) { self.resume(id); }
     }
 
     pub fn get(&self, id: &str) -> Option<Item> { self.items.lock().unwrap().get(id).cloned() }
@@ -411,7 +578,9 @@ impl Manager {
             if it.status != "confirm" { return; }
             let name = safe_name(name);
             if !name.is_empty() && name != it.file_name { it.file_name = name; it.name_fixed = true; }
-            if Path::new(folder).is_dir() { it.folder = folder.to_owned(); }
+            // A category subfolder may not exist yet: it is created when the download starts.
+            let f = Path::new(folder);
+            if f.is_absolute() && (f.is_dir() || f.parent().is_some_and(Path::is_dir)) { it.folder = folder.to_owned(); }
             it.status = "paused".into();
         });
         if start { self.resume(id); } else { self.save(); }
@@ -559,7 +728,7 @@ impl Manager {
             it.validator = if !etag.is_empty() && !etag.starts_with("W/") { etag } else { h("last-modified") };
             it.url = r.url().to_string();
             let s = self.settings();
-            let folder = PathBuf::from(if it.folder.is_empty() { &s.folder } else { &it.folder });
+            let folder = s.target_folder(&it.folder, &name, false);
             std::fs::create_dir_all(&folder)?;
             let path = unique_path(&folder, &name);
             it.file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(name);

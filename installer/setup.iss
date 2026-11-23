@@ -1,6 +1,6 @@
 ﻿; Inno Setup script: ISCC.exe installer\setup.iss  (run from the project root after `cargo build --release`)
 #define AppName "Download Manager"
-#define AppVersion "2.2.0"
+#define AppVersion "2.3.0"
 #define AppExe "DownloadManager.exe"
 
 [Setup]
@@ -65,3 +65,4 @@ begin
   Sleep(500);
   Result := '';
 end;
+

@@ -15,6 +15,8 @@ const DOWNLOAD_URL = 'https://github.com/alibu44/download-manager/releases/lates
   const r = await send({ type: 'status' });
   const alive = !!r.alive;
   $('enabled').checked = r.enabled !== false;
+  $('hideUi').checked = r.hideUi !== false;
+  $('hideRow').hidden = !r.canHideUi;
   $('dot').className = 'dot ' + (alive ? 'on' : 'off');
   $('state').textContent = alive ? 'Uygulama çalışıyor' : 'Uygulama kapalı';
   $('show').disabled = !alive;
@@ -53,4 +55,5 @@ const DOWNLOAD_URL = 'https://github.com/alibu44/download-manager/releases/lates
 })();
 
 $('enabled').addEventListener('change', (e) => send({ type: 'setEnabled', enabled: e.target.checked }));
+$('hideUi').addEventListener('change', (e) => send({ type: 'setHideUi', hideUi: e.target.checked }));
 $('show').addEventListener('click', () => send({ type: 'show' }).then(() => window.close()));

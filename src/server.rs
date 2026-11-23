@@ -26,6 +26,7 @@ pub struct AppState {
     pub manager: Arc<Manager>,
     pub on_show: Callback,
     pub on_quit: Callback,
+    pub on_settings: Callback,
     /// Origin of an extension waiting for the user to allow it.
     pub pending_pair: Arc<std::sync::Mutex<Option<String>>>,
 }
@@ -71,6 +72,7 @@ async fn api_get(State(st): State<AppState>, Path(name): Path<String>, h: Header
         "list" => reply(StatusCode::OK, json!({ "items": st.manager.list() })),
         "settings" => reply(StatusCode::OK, json!(st.manager.settings())),
         "pairing" => reply(StatusCode::OK, json!({ "origin": *st.pending_pair.lock().unwrap() })),
+        "theme" => reply(StatusCode::OK, crate::sys::theme()),
         _ => reply(StatusCode::NOT_FOUND, json!({ "error": "not found" })),
     }
 }
@@ -94,7 +96,8 @@ async fn api_post(State(st): State<AppState>, Path(name): Path<String>, h: Heade
     if who != Caller::App && who != Caller::Extension { return reply(StatusCode::FORBIDDEN, json!({ "error": "forbidden" })); }
     // These decide what gets downloaded where, so only the app's own window may call them:
     // an extension must not be able to approve its own downloads or pairing.
-    if who != Caller::App && matches!(name.as_str(), "confirm" | "pairok" | "settings" | "choosefolder" | "quit") {
+    if who != Caller::App && matches!(name.as_str(), "confirm" | "pairok" | "settings" | "choosefolder" | "quit" | "open" | "openwith"
+        | "properties" | "rename" | "move" | "organize" | "redownload" | "opendata" | "opencat" | "remove" | "removecompleted") {
         return reply(StatusCode::FORBIDDEN, json!({ "error": "forbidden" }));
     }
     let mut b: Value = if body.is_empty() { json!({}) } else {
@@ -113,10 +116,7 @@ async fn api_post(State(st): State<AppState>, Path(name): Path<String>, h: Heade
     }
 }
 
-/// Opens a file, folder or web page with the desktop's default handler.
-fn shell_open(target: &str) {
-    let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(target).spawn();
-}
+fn shell_open(target: &str) { crate::sys::open(target); }
 
 fn ids(b: &Value) -> Vec<String> {
     b["ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default()
@@ -165,23 +165,63 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "removecompleted" => { m.remove_completed(); Ok(json!({ "ok": true })) }
-        "open" => {
-            let it = m.get(&s("id")).filter(|i| !i.path.is_empty()).ok_or("File not found")?;
-            let exists = std::path::Path::new(&it.path).exists();
+        "open" | "openwith" | "properties" => {
+            let it = m.get(&s("id")).ok_or("İndirme bulunamadı")?;
             if b["folder"].as_bool() == Some(true) {
-                let target = if exists { it.path.clone() } else { format!("{}.part", it.path) };
-                if cfg!(windows) {
-                    let _ = std::process::Command::new("explorer").arg(format!("/select,{target}")).spawn();
+                if it.path.is_empty() {
+                    let folder = it.folder.clone();
+                    let folder = if folder.is_empty() { m.settings().folder } else { folder };
+                    shell_open(&folder);
                 } else {
-                    shell_open(std::path::Path::new(&target).parent().and_then(|p| p.to_str()).unwrap_or("."));
+                    let exists = std::path::Path::new(&it.path).exists();
+                    crate::sys::reveal(&if exists { it.path.clone() } else { format!("{}.part", it.path) });
                 }
-            } else if it.status == "complete" && exists {
-                shell_open(&it.path);
-            } else {
-                return Err("Download is not finished yet".into());
+                return Ok(json!({ "ok": true }));
             }
+            if it.status != "complete" { return Err("İndirme henüz tamamlanmadı".into()); }
+            if it.path.is_empty() || !std::path::Path::new(&it.path).exists() {
+                return Err("Dosya diskte bulunamadı (taşınmış ya da silinmiş olabilir)".into());
+            }
+            let ok = match name {
+                "openwith" => crate::sys::open_with(&it.path),
+                "properties" => crate::sys::properties(&it.path),
+                _ => crate::sys::open(&it.path),
+            };
+            if !ok && name == "open" { crate::sys::open_with(&it.path); }
             Ok(json!({ "ok": true }))
         }
+        "rename" => { m.rename(&s("id"), &s("name"))?; Ok(json!({ "ok": true })) }
+        "move" => {
+            let folder = match b["folder"].as_str() {
+                Some(f) if !f.is_empty() => Some(f.to_owned()),
+                _ => rfd::AsyncFileDialog::new().set_directory(m.settings().folder).pick_folder().await
+                    .map(|h| h.path().to_string_lossy().into_owned()),
+            };
+            let Some(folder) = folder else { return Ok(json!({ "moved": 0 })) };
+            let mut moved = 0;
+            for i in ids(b) { m.move_to(&i, &folder)?; moved += 1; }
+            Ok(json!({ "moved": moved }))
+        }
+        "organize" => Ok(json!({ "moved": m.organize_completed() })),
+        "redownload" => { for i in ids(b) { m.redownload(&i); } Ok(json!({ "ok": true })) }
+        "resumeall" => {
+            let all: Vec<String> = m.list().iter().filter(|v| matches!(v["status"].as_str(), Some("paused" | "error")))
+                .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect();
+            for i in all { m.resume(&i); }
+            Ok(json!({ "ok": true }))
+        }
+        "opencat" => {
+            let set = m.settings();
+            let key = s("key");
+            let mut folder = std::path::PathBuf::from(&set.folder);
+            if let Some(c) = set.categories.iter().find(|c| c.key == key) {
+                if set.organize { folder = folder.join(crate::engine::safe_name(&c.folder)); }
+            }
+            let _ = std::fs::create_dir_all(&folder);
+            shell_open(&folder.to_string_lossy());
+            Ok(json!({ "ok": true }))
+        }
+        "opendata" => { shell_open(&crate::engine::app_dir().to_string_lossy()); Ok(json!({ "ok": true })) }
         "refresh" => {
             // The next link the browser hands over continues this download instead of starting a new one.
             let page = m.await_refresh(&s("id")).ok_or("This download cannot be refreshed")?;
@@ -189,7 +229,7 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
             if web { shell_open(&page); }
             Ok(json!({ "opened": web }))
         }
-        "settings" => Ok(json!(m.save_settings(b))),
+        "settings" => { let r = m.save_settings(b); (st.on_settings)(); Ok(json!(r)) }
         "choosefolder" => {
             let f = rfd::AsyncFileDialog::new().set_directory(m.settings().folder).pick_folder().await;
             Ok(json!({ "folder": f.map(|h| h.path().to_string_lossy().into_owned()) }))

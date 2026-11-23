@@ -37,6 +37,7 @@ New-Package 'firefox' {
     param($m)
     # Firefox runs the background as an event page, not a service worker, and needs an add-on ID.
     $m.background = [pscustomobject]@{ scripts = @('background.js') }
+    $m.permissions = @($m.permissions | Where-Object { $_ -ne 'downloads.ui' })   # Chrome only
     $m | Add-Member browser_specific_settings ([pscustomobject]@{
         gecko = [pscustomobject]@{ id = 'download-manager@alibu44.github.io'; strict_min_version = '121.0' }
     })
