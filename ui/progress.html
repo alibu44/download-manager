@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>İndirme</title>
+<style>
+  :root { --win:#f0f0f0; --face:#f7f7f7; --text:#1b1b1b; --muted:#5c6470; --line:#c9cdd3; --list:#fff; --green:#2e9d3a; --red:#d23b2e; --blue:#2f6fde; --btn1:#fbfbfb; --btn2:#e6e6e6; }
+  :root[data-theme="dark"] { --win:#202226; --face:#2a2d32; --text:#e8e8e8; --muted:#a2a9b4; --line:#3a3e45; --list:#1a1c20; --green:#3fae49; --red:#ec6a5e; --blue:#6aa0ff; --btn1:#3a3e45; --btn2:#2f3237; color-scheme:dark; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; }
+  body { background:var(--win); color:var(--text); font:12px/1.4 "Segoe UI", Tahoma, system-ui, sans-serif; user-select:none; overflow:auto; }
+  #page { padding:12px 14px; }
+  [hidden] { display:none !important; }
+  .name { font-size:14px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .url { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-bottom:8px; }
+  .tabs { display:flex; gap:2px; border-bottom:1px solid var(--line); margin-bottom:8px; }
+  .tabs button { border:1px solid transparent; border-bottom:0; background:none; color:inherit; font:inherit; padding:4px 12px; border-radius:3px 3px 0 0; }
+  .tabs button.on { background:var(--list); border-color:var(--line); margin-bottom:-1px; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:3px 8px; margin-bottom:10px; }
+  .kv.two { grid-template-columns:100px 1fr 100px 1fr; }
+  .kv span:nth-child(odd) { color:var(--muted); }
+  .kv span { overflow:hidden; text-overflow:ellipsis; }
+  .err { color:var(--red); user-select:text; white-space:normal; }
+  .bar { height:20px; border:1px solid var(--line); background:var(--list); position:relative; overflow:hidden; }
+  .bar i { position:absolute; inset:0 auto 0 0; background:var(--green); transition:width .4s linear; }
+  .bar.wait i { width:30% !important; animation:slide 1.4s infinite linear; opacity:.6; }
+  @keyframes slide { from { left:-30%; } to { left:100%; } }
+  .bar b { position:absolute; inset:0; text-align:center; line-height:18px; font-weight:600; mix-blend-mode:normal; text-shadow:0 0 3px var(--list), 0 0 3px var(--list); }
+  .cap { color:var(--muted); margin:10px 0 3px; }
+  .segs { height:14px; border:1px solid var(--line); background:var(--list); position:relative; overflow:hidden; }
+  .segs i { position:absolute; top:0; bottom:0; background:var(--blue); }
+  .segs u { position:absolute; top:0; bottom:0; width:1px; background:var(--red); }
+  .box { border:1px solid var(--line); background:var(--list); height:150px; overflow:auto; margin-top:6px; }
+  table { border-collapse:collapse; width:100%; }
+  th { position:sticky; top:0; background:var(--face); font-weight:normal; text-align:left; color:var(--muted); border-bottom:1px solid var(--line); }
+  td, th { padding:2px 6px; white-space:nowrap; }
+  td.f { max-width:270px; overflow:hidden; text-overflow:ellipsis; }
+  .btns { display:flex; gap:8px; margin-top:12px; justify-content:flex-end; }
+  .btns .sp { flex:1; }
+  .btn { height:25px; padding:0 14px; border:1px solid var(--line); border-radius:2px; background:linear-gradient(var(--btn1), var(--btn2)); color:var(--text); font:inherit; }
+  .btn:hover:not(:disabled) { border-color:var(--blue); }
+  .btn:disabled { opacity:.5; }
+  .btn.def { border-color:var(--blue); }
+  .chk { display:flex; align-items:center; gap:6px; margin-top:8px; }
+  textarea, input[type=text] { width:100%; font:inherit; color:var(--text); background:var(--list); border:1px solid var(--line); padding:3px 5px; user-select:text; }
+  .ok { display:flex; gap:12px; align-items:center; margin-bottom:10px; }
+  .ok svg { width:36px; height:36px; flex:none; }
+  .ok b { font-size:14px; }
+</style>
+</head>
+<body>
+<div id="page">
+  <div id="run">
+    <div class="name" id="name">…</div>
+    <div class="url" id="url"></div>
+    <div class="tabs" id="tabs" hidden><button data-tab="gen" class="on">Genel</button><button data-tab="files">Dosyalar</button><button data-tab="trk">Trackerlar</button></div>
+    <div data-pane="gen">
+      <div class="kv" id="kv"></div>
+      <div class="bar" id="bar"><i></i><b></b></div>
+      <div id="segBox" hidden>
+        <div class="cap" id="segCap"></div><div class="segs" id="segs"></div>
+        <div class="box" id="connBox" hidden><table><thead><tr><th>No</th><th>İndirilen</th><th>Kalan</th><th>Durum</th></tr></thead><tbody id="conns"></tbody></table></div>
+      </div>
+    </div>
+    <div data-pane="files" hidden>
+      <div class="box" style="height:210px"><table><thead><tr><th></th><th>Dosya</th><th>Boyut</th><th>İlerleme</th></tr></thead><tbody id="files"></tbody></table></div>
+      <label class="chk"><input type="checkbox" id="seq"> Baştan sona sırayla indir (inerken izlemek için)</label>
+      <div class="err" id="filesErr"></div>
+    </div>
+    <div data-pane="trk" hidden>
+      <div class="box" style="height:140px"><table><tbody id="trk"></tbody></table></div>
+      <textarea id="trkNew" rows="2" style="margin-top:6px;resize:none" spellcheck="false" placeholder="Eklenecek trackerlar (satır başına bir)"></textarea>
+      <button class="btn" id="trkAdd" style="margin-top:4px">Tracker ekle</button> <span class="err" id="trkErr"></span>
+    </div>
+    <div class="btns"><button class="btn" id="more" hidden>Ayrıntıları göster &gt;&gt;</button><span class="sp"></span>
+      <button class="btn def" id="toggle">Duraklat</button><button class="btn" id="hide" title="İndirme arka planda sürer">Gizle</button><button class="btn" id="cancel" title="İndirmeyi durdurur; listeden sonra sürdürülebilir">İptal</button></div>
+  </div>
+  <div id="done" hidden>
+    <div class="ok"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#3fae49"/><path d="M9 16.5l5 5 9.5-10.5" stroke="#fff" stroke-width="3.4" fill="none"/></svg><div style="min-width:0"><b>İndirme tamamlandı</b><div class="name" id="dName" style="font-size:12px;cursor:pointer" title="Açmak için çift tıklayın"></div><div style="color:var(--muted)" id="dSize"></div></div></div>
+    <div class="cap" style="margin-top:0">Kaydedildiği yer:</div><input type="text" id="dPath" readonly>
+    <div class="err" id="dErr"></div>
+    <label class="chk"><input type="checkbox" id="dNever"> Bu pencereyi bir daha gösterme</label>
+    <div class="btns"><button class="btn def" data-do="open">Aç</button><button class="btn" data-do="openwith">Birlikte aç…</button><button class="btn" data-do="folder">Klasörü aç</button><span class="sp"></span><button class="btn" id="dClose">Kapat</button></div>
+  </div>
+</div>
+<script type="module">
+const $ = (i) => document.getElementById(i);
+const id = new URLSearchParams(location.search).get('id') || '';
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const send = (m) => window.ipc?.postMessage(m);
+async function api(path, body) {
+  const r = await fetch('/api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function size(b) {
+  if (!b) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0;
+  while (b >= 1024 && i < 4) { b /= 1024; i++; }
+  return (i ? b.toFixed(2) : b) + ' ' + u[i];
+}
+function eta(s) {
+  if (s == null || !isFinite(s)) return '';
+  s = Math.round(s);
+  if (s >= 3600) return `${Math.floor(s / 3600)} sa ${Math.floor(s % 3600 / 60)} dk`;
+  return s >= 60 ? `${Math.floor(s / 60)} dk ${s % 60} sn` : `${s} sn`;
+}
+const STATUS = { confirm: 'Onay bekliyor', queued: 'Sırada bekliyor', starting: 'Bağlanıyor…', downloading: 'Veri alınıyor…', paused: 'Duraklatıldı', merging: 'Görüntü ve ses birleştiriliyor…', seeding: 'Paylaşılıyor', complete: 'Tamamlandı', error: 'Hata' };
+const active = (s) => ['queued', 'starting', 'downloading', 'merging', 'seeding'].includes(s);
+
+/* The window is as tall as its content. */
+let lastH = 0;
+new ResizeObserver(() => {
+  const h = Math.ceil($('page').getBoundingClientRect().height);
+  if (h !== lastH) { lastH = h; send('height:' + h); }
+}).observe($('page'));
+
+let title = '';
+function setTitle(t) { if (t !== title) { title = t; document.title = t; send('title:' + t); } }
+
+async function theme() {
+  try {
+    const [s, t] = await Promise.all([api('settings'), api('theme')]);
+    const mode = s.theme || 'system'; settings = s;
+    document.documentElement.dataset.theme = mode === 'dark' || (mode === 'system' && t.dark) ? 'dark' : 'light';
+  } catch {}
+}
+let settings = {};
+
+let item = null; let showDone = false; let details = false;
+function rows(list, two) {
+  $('kv').className = two ? 'kv two' : 'kv';
+  $('kv').innerHTML = list.map(([k, v, c]) => `<span>${esc(k)}</span><span class="${c || ''}" title="${esc(v)}">${esc(v)}</span>`).join('');
+}
+function draw(d) {
+  const was = item?.status; item = d;
+  const t = d.kind === 'torrent' ? (d.torrent || {}) : null;
+  const finished = d.status === 'complete' || d.status === 'seeding';
+  // A torrent that was already seeding when the window opened keeps its status view.
+  if (finished && !showDone && (d.status === 'complete' || (was && was !== 'seeding'))) {
+    if (was && was !== 'complete' && settings.doneWindow === false) { send('close'); return; }
+    showDone = true;
+  }
+  if (!finished) showDone = false;
+  $('run').hidden = showDone; $('done').hidden = !showDone;
+  const pct = d.size ? Math.min(100, d.downloaded / d.size * 100) : 0;
+  if (showDone) {
+    setTitle('İndirme tamamlandı – ' + d.fileName);
+    $('dName').textContent = d.fileName; $('dSize').textContent = size(d.size);
+    if ($('dPath').value !== d.path) $('dPath').value = d.path;
+    return;
+  }
+  setTitle((d.size && d.status !== 'error' ? `%${Math.floor(pct)} ` : '') + (d.fileName || 'İndirme'));
+  $('name').textContent = d.fileName || d.url; $('name').title = d.fileName;
+  $('url').textContent = d.url; $('url').title = d.url;
+  const st = d.status === 'error' ? 'Hata: ' + d.error : t && d.status === 'starting' && t.metadata === false ? 'Meta veri alınıyor…' : STATUS[d.status] || d.status;
+  const speed = active(d.status) && d.speed ? size(d.speed) + '/sn' : '–';
+  const got = `${size(d.downloaded)}${d.size ? `  (%${pct.toFixed(2)})` : ''}`;
+  const left = d.status === 'downloading' ? eta(d.eta) || '–' : '–';
+  if (t) {
+    rows([['Durum', st, d.status === 'error' && 'err'], ['Kalan süre', left], ['Boyut', d.size ? size(d.size) : 'bilinmiyor'], ['İndirilen', got],
+      ['İndirme hızı', speed], ['Yükleme hızı', t.upSpeed ? size(t.upSpeed) + '/sn' : '–'], ['Eşler', `${t.peers ?? 0}${t.seeds ? ` (${t.seeds} kaynak)` : ''}`], ['Yüklenen', size(t.uploaded)],
+      ['Paylaşım oranı', (t.ratio ?? 0).toFixed(2)], ['Parçalar', t.pieces ? `${t.piecesHave ?? 0} / ${t.pieces}` : '–']], true);
+  } else {
+    rows([['Durum', st, d.status === 'error' && 'err'], ['Dosya boyutu', d.size ? size(d.size) : 'bilinmiyor'], ['İndirilen', got], ['Aktarım hızı', speed], ['Kalan süre', left],
+      ['Sürdürülebilir', d.kind === 'ytdl' || (d.parts || []).some((p) => p.end >= 0) ? 'Evet' : d.downloaded ? 'Hayır' : '–'], ...(d.formatLabel ? [['Kalite', d.formatLabel]] : [])]);
+  }
+  const wait = ['starting', 'merging'].includes(d.status) || (d.status === 'downloading' && !d.size);
+  $('bar').classList.toggle('wait', wait);
+  $('bar').firstElementChild.style.width = pct + '%'; $('bar').lastElementChild.textContent = d.size && !wait ? `%${pct.toFixed(1)}` : '';
+  const on = active(d.status);
+  $('toggle').textContent = on ? 'Duraklat' : d.status === 'error' ? 'Yeniden dene' : 'Sürdür';
+  drawSegs(d);
+  $('tabs').hidden = !t;
+  if (t) drawTorrent(t);
+}
+function drawSegs(d) {
+  const parts = (d.parts || []).filter((p) => p.end >= 0);
+  const has = d.kind === 'http' && d.size > 0 && parts.length > 0;
+  $('segBox').hidden = !has; $('more').hidden = !has;
+  if (!has) return;
+  const open = parts.filter((p) => p.done < p.end - p.start + 1);
+  $('segCap').textContent = `Bağlantılara göre ilerleme (${parts.length} parça, ${open.length} açık)`;
+  $('segs').innerHTML = parts.map((p) => `<i style="left:${p.start / d.size * 100}%;width:${p.done / d.size * 100}%"></i><u style="left:${p.start / d.size * 100}%"></u>`).join('');
+  if (details) $('conns').innerHTML = parts.map((p, i) => { const len = p.end - p.start + 1; return `<tr><td>${i + 1}</td><td>${size(p.done)}</td><td>${size(len - p.done)}</td><td>${p.done >= len ? 'Tamamlandı' : d.status === 'downloading' ? (p.done ? 'Veri alınıyor…' : 'Bekliyor') : 'Durduruldu'}</td></tr>`; }).join('');
+}
+let fileSig = ''; let trkSig = '';
+function drawTorrent(t) {
+  const files = t.files || [];
+  const sig = files.map((f) => f.index + f.name + f.selected).join('|');
+  if (sig !== fileSig) {
+    fileSig = sig;
+    $('files').innerHTML = files.map((f) => `<tr><td><input type="checkbox" data-i="${f.index}" ${f.selected ? 'checked' : ''}></td><td class="f" title="${esc(f.name)}">${esc(f.name)}</td><td>${size(f.size)}</td><td></td></tr>`).join('');
+  }
+  files.forEach((f, i) => { const c = $('files').rows[i]?.lastElementChild; if (c) c.textContent = f.size ? `%${(f.done / f.size * 100).toFixed(1)}` : ''; });
+  if (document.activeElement !== $('seq')) $('seq').checked = !!t.sequential;
+  const ts = (t.trackers || []).join('|');
+  if (ts !== trkSig || !$('trk').innerHTML) { trkSig = ts; $('trk').innerHTML = (t.trackers || []).map((x) => `<tr><td style="user-select:text">${esc(x)}</td></tr>`).join('') || '<tr><td>Tracker yok (eşler DHT ile bulunuyor)</td></tr>'; }
+}
+
+let busy = false;
+async function tick() {
+  if (busy) return; busy = true;
+  try { draw(await api('item', { id })); }
+  catch (e) { if (e instanceof TypeError) $('kv').innerHTML = '<span>Durum</span><span class="err">Uygulamaya bağlanılamadı</span>'; else send('close'); /* removed from the list */ }
+  busy = false;
+}
+
+$('tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]'); if (!b) return;
+  document.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('[data-pane]').forEach((x) => { x.hidden = x.dataset.pane !== b.dataset.tab; });
+});
+$('files').addEventListener('change', async () => {
+  const onlyFiles = [...$('files').querySelectorAll('input:checked')].map((c) => +c.dataset.i);
+  $('filesErr').textContent = ''; fileSig = '';
+  try { if (!onlyFiles.length) throw new Error('En az bir dosya seçili kalmalı.'); await api('torrentfiles', { id, onlyFiles }); } catch (e) { $('filesErr').textContent = e.message; }
+  tick();
+});
+$('seq').addEventListener('change', async (e) => { try { await api('torrentoptions', { id, sequential: e.target.checked }); } catch (x) { $('filesErr').textContent = x.message; } e.target.blur(); });
+$('trkAdd').addEventListener('click', async () => {
+  const add = $('trkNew').value.split('\n').map((x) => x.trim()).filter(Boolean); if (!add.length) return;
+  try { await api('torrenttrackers', { id, add }); $('trkNew').value = ''; $('trkErr').textContent = ''; } catch (e) { $('trkErr').textContent = e.message; }
+});
+$('more').addEventListener('click', () => { details = !details; $('connBox').hidden = !details; $('more').textContent = details ? '<< Ayrıntıları gizle' : 'Ayrıntıları göster >>'; if (item) drawSegs(item); });
+$('toggle').addEventListener('click', async () => { if (item) await api(active(item.status) ? 'stop' : 'resume', { ids: [id] }).catch(() => {}); tick(); });
+$('hide').addEventListener('click', () => send('close'));
+$('cancel').addEventListener('click', async () => { await api('stop', { ids: [id] }).catch(() => {}); send('close'); });
+const close = async () => { if ($('dNever').checked) await api('settings', { doneWindow: false }).catch(() => {}); send('close'); };
+$('dClose').addEventListener('click', close);
+async function act(what) {
+  try { await api(what === 'folder' ? 'open' : what, what === 'folder' ? { id, folder: true } : { id }); await close(); } catch (e) { $('dErr').textContent = e.message; }
+}
+$('done').addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b) act(b.dataset.do); });
+$('dName').addEventListener('dblclick', () => act('open'));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') (showDone ? close() : send('close')); if (e.key === 'Enter' && showDone && !e.target.closest('button')) act('open'); });
+document.addEventListener('contextmenu', (e) => { if (!e.target.matches('input[type=text], textarea')) e.preventDefault(); });
+await theme(); setInterval(theme, 5000);
+tick(); setInterval(tick, 500);
+</script>
+</body>
+</html>

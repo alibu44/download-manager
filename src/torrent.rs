@@ -201,10 +201,32 @@ fn all_trackers(own: &[String], added: &[String], private: bool, s: &Settings) -
     for t in own.iter().chain(added) { push_unique(&mut v, t); }
     if s.auto_extra_trackers && !private {
         for t in s.extra_trackers.lines() { push_unique(&mut v, t); }
+        if s.update_trackers { for t in list_trackers() { push_unique(&mut v, &t); } }
     }
     v.retain(|t| tracker_ok(t));
     v
 }
+
+/// The public "best trackers" list (tested daily by its maintainers), and a mirror of it.
+const TRACKER_LISTS: [&str; 2] = ["https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt",
+                                  "https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_best.txt"];
+const LIST_AGE: Duration = Duration::from_secs(86_400);
+
+fn list_path() -> PathBuf { torrent_dir().join("trackers.txt") }
+
+/// The trackers of the last fetched list.
+fn list_trackers() -> Vec<String> {
+    std::fs::read_to_string(list_path()).map(|s| parse_list(&s)).unwrap_or_default()
+}
+
+fn parse_list(s: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    for l in s.lines().map(str::trim).filter(|l| l.len() < 200 && tracker_ok(l)) { push_unique(&mut v, l); }
+    v.truncate(40);
+    v
+}
+
+fn list_age() -> Option<Duration> { std::fs::metadata(list_path()).ok()?.modified().ok()?.elapsed().ok() }
 
 fn magnet_with_trackers(hash: &str, trackers: &[String]) -> String {
     let mut m = format!("magnet:?xt=urn:btih:{hash}");
@@ -363,6 +385,15 @@ impl Manager {
         let me = self.clone();
         self.torrents.spawn(async move {
             me.clean_meta_files();
+            let up = me.clone();
+            me.torrents.spawn(async move {
+                loop {
+                    // Failed (no network yet after sign-in): try again soon, else look again in an hour.
+                    let ok = !up.settings().update_trackers || list_age().is_some_and(|a| a < LIST_AGE)
+                        || up.update_trackers().await.is_ok();
+                    tokio::time::sleep(Duration::from_secs(if ok { 3600 } else { 300 })).await;
+                }
+            });
             let any = me.items.lock().unwrap().values().any(|i| i.kind == "torrent" && i.status != "confirm");
             if any { let _ = me.session().await; }
             me.poll_loop().await;
@@ -383,7 +414,33 @@ impl Manager {
     }
 
     pub fn torrent_status(&self) -> Value {
-        json!(self.torrents.state.lock().unwrap().clone())
+        let mut v = json!(self.torrents.state.lock().unwrap().clone());
+        v["listTrackers"] = list_trackers().len().into();
+        v["listAge"] = list_age().map(|a| a.as_secs()).into();
+        v
+    }
+
+    /// Fetches the public tracker list; used by torrents that start from now on.
+    pub async fn update_trackers(&self) -> Result<usize, String> {
+        let mut last = String::new();
+        for url in TRACKER_LISTS {
+            let r = async {
+                let r = self.client.get(url).timeout(Duration::from_secs(20)).send().await?.error_for_status()?;
+                r.text().await
+            }.await;
+            match r {
+                Ok(text) => {
+                    let v = parse_list(&text);
+                    // A page that is not a list (login page of a hotel network...) must not replace a good one.
+                    if v.len() < 3 { last = "Liste boş geldi".into(); continue; }
+                    let _ = std::fs::create_dir_all(torrent_dir());
+                    std::fs::write(list_path(), v.join("\n")).map_err(err)?;
+                    return Ok(v.len());
+                }
+                Err(e) => last = err(e),
+            }
+        }
+        Err(format!("Tracker listesi alınamadı: {last}"))
     }
 
     // ----- session -----
@@ -409,6 +466,8 @@ impl Manager {
             }),
             ratelimits: LimitsConfig { upload_bps: bps(s.torrent_up_limit), download_bps: bps(s.speed_limit) },
             runtime_worker_threads: Some(16),
+            // The engine stops at 128 peers by default: more of them means more fast ones among them.
+            peer_limit: Some(s.torrent_peers as usize),
             ..Default::default()
         };
         let mut res = Session::new_with_opts(out.clone(), opts(s.torrent_port)).await;
@@ -502,7 +561,7 @@ impl Manager {
         let Some(s) = self.torrents.current() else { return };
         s.ratelimits.set_upload_bps(bps(a.torrent_up_limit));
         s.ratelimits.set_download_bps(bps(a.speed_limit));
-        if (b.torrent_port, b.torrent_dht, b.torrent_upnp) == (a.torrent_port, a.torrent_dht, a.torrent_upnp) { return; }
+        if (b.torrent_port, b.torrent_dht, b.torrent_upnp, b.torrent_peers) == (a.torrent_port, a.torrent_dht, a.torrent_upnp, a.torrent_peers) { return; }
         let me = self.clone();
         self.torrents.spawn(async move {
             let mut g = me.torrents.session.lock().await;
@@ -851,8 +910,15 @@ impl Manager {
             let t = it.torrent.as_ref().unwrap();
             t.files.iter().any(|f| f.selected && f.done < f.size)
         }).unwrap_or(false);
+        // A finished torrent with newly chosen files goes back to downloading, and stops again when those are
+        // done: only resuming a finished torrent by hand means "share it".
+        if more && matches!(it.status.as_str(), "complete" | "seeding") {
+            self.with(&id, |it| {
+                if let Some(t) = it.torrent.as_mut() { t.seed_forever = false; }
+                if it.status == "complete" { it.status = "paused".into(); }
+            });
+        }
         self.save();
-        // A finished torrent with newly chosen files goes back to downloading.
         if more && it.status == "complete" { self.torrent_start(&id); }
         Ok(())
     }
@@ -1207,6 +1273,7 @@ impl Manager {
             }
         });
         if let Some((url, referer, only)) = mark {
+            self.notify_done(id);
             // Mark of the Web on the downloaded files, as for every other download.
             let out = h.output_folder().to_path_buf();
             let files: Vec<PathBuf> = h.with_metadata(|m| m.file_infos.iter().enumerate()

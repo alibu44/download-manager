@@ -250,6 +250,10 @@ pub struct Settings {
     pub speed_limit: u64,
     /// Show the "download file info" dialog before a captured download starts.
     pub ask_before: bool,
+    /// Every download that is started gets its own progress window, like IDM's.
+    pub progress_window: bool,
+    /// Show the "download complete" window when a download ends.
+    pub done_window: bool,
     /// Extension origins (store builds, Firefox) the user allowed in the pairing dialog.
     pub extension_origins: Vec<String>,
     /// BitTorrent listening port (0 = random).
@@ -258,11 +262,15 @@ pub struct Settings {
     pub torrent_upnp: bool,
     /// Upload limit in KB/s for all torrents, 0 = unlimited.
     pub torrent_up_limit: u64,
-    /// Stop seeding at this upload/download ratio (0 = as soon as done, -1 = never).
+    /// Stop seeding at this upload/download ratio (0 = as soon as done, the default; -1 = never).
     pub seed_ratio: f64,
     /// One tracker address per line, added to every public torrent when `auto_extra_trackers` is on.
     pub extra_trackers: String,
     pub auto_extra_trackers: bool,
+    /// Fetch the public list of working trackers once a day and use it with `extra_trackers`.
+    pub update_trackers: bool,
+    /// Connected peers per torrent at most.
+    pub torrent_peers: u32,
     /// Save folder for torrents; empty = the save folder's torrent category folder.
     pub torrent_folder: String,
     pub v: u32,
@@ -271,10 +279,11 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings { folder: home_dir().join("Downloads").to_string_lossy().into_owned(), connections: 16,
-                   max_active: 4, speed_limit: 0, ask_before: true, extension_origins: Vec::new(), v: 4,
+                   max_active: 4, speed_limit: 0, ask_before: true, progress_window: true, done_window: true, extension_origins: Vec::new(), v: 5,
                    organize: true, categories: default_categories(), autostart: true, theme: "system".into(),
                    min_capture_kb: 1024, torrent_port: 6881, torrent_dht: true, torrent_upnp: true, torrent_up_limit: 0,
-                   seed_ratio: 1.0, extra_trackers: DEFAULT_TRACKERS.into(), auto_extra_trackers: true,
+                   seed_ratio: 0.0, extra_trackers: DEFAULT_TRACKERS.into(), auto_extra_trackers: true,
+                   update_trackers: true, torrent_peers: 300,
                    torrent_folder: String::new() }
     }
 }
@@ -353,9 +362,13 @@ pub struct Manager {
     limiter: Arc<Limiter>,
     /// Item waiting for a fresh address: the next captured link continues it.
     refresh: Mutex<Option<(String, Instant)>>,
+    /// Called with the id of a download that has just finished.
+    pub on_done: std::sync::OnceLock<Box<dyn Fn(&str) + Send + Sync>>,
 }
 
 impl Manager {
+    pub(crate) fn notify_done(&self, id: &str) { if let Some(f) = self.on_done.get() { f(id); } }
+
     pub fn new() -> Arc<Self> {
         let dir = app_dir();
         let _ = std::fs::create_dir_all(&dir);
@@ -371,8 +384,9 @@ impl Manager {
                             let at = loaded.categories.iter().position(|c| c.exts.trim().is_empty()).unwrap_or(loaded.categories.len());
                             loaded.categories.insert(at, torrent_category());
                         }
-                        loaded.v = 4;
                     }
+                    // Settings v5: a finished torrent stops by default instead of uploading on.
+                    if loaded.v < 5 { loaded.seed_ratio = 0.0; loaded.v = 5; }
                     settings = loaded;
                 }
             }
@@ -404,7 +418,7 @@ impl Manager {
         Arc::new(Manager {
             slots: Arc::new(tokio::sync::Semaphore::new(settings.max_active as usize)),
             limiter: Arc::new(Limiter { rate: AtomicU64::new(settings.speed_limit * 1024), state: Mutex::new((Instant::now(), 0.0)) }),
-            refresh: Mutex::new(None),
+            refresh: Mutex::new(None), on_done: std::sync::OnceLock::new(),
             items: Mutex::new(items), workers: Mutex::new(HashMap::new()), settings: Mutex::new(settings),
             save_lock: Mutex::new(()), client, counter: AtomicU64::new(0),
             torrents: crate::torrent::Torrents::new(),
@@ -443,6 +457,8 @@ impl Manager {
             s.connections = (c as u32).clamp(1, MAX_CONNECTIONS);
         }
         if let Some(a) = new.get("askBefore").and_then(Value::as_bool) { s.ask_before = a; }
+        if let Some(a) = new.get("progressWindow").and_then(Value::as_bool) { s.progress_window = a; }
+        if let Some(a) = new.get("doneWindow").and_then(Value::as_bool) { s.done_window = a; }
         if let Some(a) = new.get("organize").and_then(Value::as_bool) { s.organize = a; }
         if let Some(a) = new.get("autostart").and_then(Value::as_bool) { s.autostart = a; crate::sys::set_autostart(a); }
         if let Some(t) = new.get("theme").and_then(Value::as_str) {
@@ -484,6 +500,8 @@ impl Manager {
             s.extra_trackers = t.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
         }
         if let Some(a) = new.get("autoExtraTrackers").and_then(Value::as_bool) { s.auto_extra_trackers = a; }
+        if let Some(a) = new.get("updateTrackers").and_then(Value::as_bool) { s.update_trackers = a; }
+        if let Some(p) = new.get("torrentPeers").and_then(Value::as_u64) { s.torrent_peers = (p as u32).clamp(20, 1000); }
         if let Some(f) = new.get("torrentFolder").and_then(Value::as_str) {
             if f.is_empty() || Path::new(f).is_dir() { s.torrent_folder = f.to_owned(); }
         }
@@ -500,23 +518,34 @@ impl Manager {
         let items = self.items.lock().unwrap();
         let mut all: Vec<&Item> = items.values().collect();
         all.sort_by(|a, b| b.added.total_cmp(&a.added));
-        all.into_iter().map(|it| {
-            let mut v = serde_json::to_value(it).unwrap_or(Value::Null);
-            if let Some(o) = v.as_object_mut() {
-                o.remove("headers"); o.remove("parts"); o.remove("validator");
-                if it.kind == "torrent" {
-                    crate::torrent::public_view(o, &s, it);
-                    return v;
-                }
-                let video = it.kind == "ytdl" && !it.format_label.contains("ses");
-                let name = if it.path.is_empty() { it.file_name.as_str() } else { it.path.as_str() };
-                o.insert("category".into(), s.category_of(name, video).map(|c| c.key.clone()).unwrap_or_default().into());
-                if it.path.is_empty() {
-                    o.insert("targetFolder".into(), s.target_folder(&it.folder, &it.file_name, video).to_string_lossy().into_owned().into());
-                }
+        all.into_iter().map(|it| Self::view(&s, it)).collect()
+    }
+
+    /// One download with its byte ranges, for its progress window.
+    pub fn detail(&self, id: &str) -> Option<Value> {
+        let s = self.settings();
+        let it = self.get(id)?;
+        let mut v = Self::view(&s, &it);
+        if it.kind == "http" { v["parts"] = serde_json::to_value(&it.parts).unwrap_or(Value::Null); }
+        Some(v)
+    }
+
+    fn view(s: &Settings, it: &Item) -> Value {
+        let mut v = serde_json::to_value(it).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("headers"); o.remove("parts"); o.remove("validator");
+            if it.kind == "torrent" {
+                crate::torrent::public_view(o, s, it);
+                return v;
             }
-            v
-        }).collect()
+            let video = it.kind == "ytdl" && !it.format_label.contains("ses");
+            let name = if it.path.is_empty() { it.file_name.as_str() } else { it.path.as_str() };
+            o.insert("category".into(), s.category_of(name, video).map(|c| c.key.clone()).unwrap_or_default().into());
+            if it.path.is_empty() {
+                o.insert("targetFolder".into(), s.target_folder(&it.folder, &it.file_name, video).to_string_lossy().into_owned().into());
+            }
+        }
+        v
     }
 
     /// Moves finished downloads that sit directly in the save folder into their category subfolders.
@@ -525,6 +554,7 @@ impl Manager {
         let s = self.settings();
         let base = PathBuf::from(&s.folder);
         let mut moved = 0;
+        let mut renamed: Vec<(String, String, String)> = vec![];
         {
             let mut items = self.items.lock().unwrap();
             // Torrent files stay where the torrent engine keeps (and seeds) them.
@@ -537,9 +567,17 @@ impl Manager {
                 if folder == base || std::fs::create_dir_all(&folder).is_err() { continue; }
                 let dest = unique_path(&folder, &it.file_name);
                 if std::fs::rename(&p, &dest).is_ok() {
-                    it.path = dest.to_string_lossy().into_owned();
+                    let old = std::mem::replace(&mut it.path, dest.to_string_lossy().into_owned());
                     it.file_name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    renamed.push((old, it.path.clone(), it.file_name.clone()));
                     moved += 1;
+                }
+            }
+            // The same file can be in the list twice (downloaded again over itself): both entries follow it.
+            for it in items.values_mut().filter(|i| i.status == "complete") {
+                if let Some((_, path, name)) = renamed.iter().find(|(old, ..)| *old == it.path) {
+                    it.path = path.clone();
+                    it.file_name = name.clone();
                 }
             }
         }
@@ -599,6 +637,8 @@ impl Manager {
         });
         if ok == Some(true) { self.resume(id); }
     }
+
+    pub fn any_status(&self, status: &str) -> bool { self.items.lock().unwrap().values().any(|i| i.status == status) }
 
     pub fn get(&self, id: &str) -> Option<Item> { self.items.lock().unwrap().get(id).cloned() }
 
@@ -725,6 +765,7 @@ impl Manager {
                 if kind == "ytdl" { crate::ytdl::run(&me, &id, &token).await } else { me.run_http(&id, &token).await }
             };
             drop(permit);
+            let done = res.is_ok();
             me.with(&id, |it| {
                 match res {
                     Ok(()) => {
@@ -740,6 +781,7 @@ impl Manager {
             });
             me.workers.lock().unwrap().remove(&id);
             me.save();
+            if done { me.notify_done(&id); }
         });
     }
 
@@ -959,7 +1001,7 @@ impl Manager {
                 x.downloaded = done;
                 x.speed = speed as u64;
                 x.eta = (speed > 0.0).then(|| x.size.saturating_sub(done) as f64 / speed);
-                if persist { x.parts = ctx.parts(); }
+                x.parts = ctx.parts();
             });
             if persist {
                 self.save();

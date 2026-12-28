@@ -82,17 +82,38 @@ async function sendTorrent(source, referer) {
   return { ok: true };
 }
 
-// App settings the extension needs (smallest download worth handing over). Cached briefly.
-let appSettings = { at: 0, minCaptureKb: 1024 };
-async function minCapture() {
+// App settings the extension needs (smallest download worth handing over, category folders). Cached briefly.
+let appSettings = { at: 0, minCaptureKb: 1024, organize: false, categories: [] };
+async function loadSettings() {
   if (Date.now() - appSettings.at > 30000) {
     try {
       const r = await fetch(API + 'settings', { signal: AbortSignal.timeout(800) });
       const j = await r.json();
-      appSettings = { at: Date.now(), minCaptureKb: Number.isFinite(j.minCaptureKb) ? j.minCaptureKb : 1024 };
-    } catch { appSettings.at = Date.now(); }
+      appSettings = {
+        at: Date.now(), minCaptureKb: Number.isFinite(j.minCaptureKb) ? j.minCaptureKb : 1024,
+        organize: j.organize === true, categories: Array.isArray(j.categories) ? j.categories : [],
+      };
+      chrome.storage.local.set({ appSettings });
+    } catch {
+      // App closed: keep sorting with the settings it had last.
+      appSettings = { ...appSettings, ...(await chrome.storage.local.get('appSettings')).appSettings, at: Date.now() };
+    }
   }
-  return appSettings.minCaptureKb * 1024;
+  return appSettings;
+}
+async function minCapture() { return (await loadSettings()).minCaptureKb * 1024; }
+
+/** Where a download the browser keeps (small files, page-made files) goes: the app's category folder. */
+async function sortedName(item) {
+  const name = item.filename || '';
+  if (!name || /[\\/]/.test(name) || !(await getEnabled())) return null; // the page or an extension chose a folder
+  const { organize, categories } = await loadSettings();
+  if (!organize) return null;
+  const ext = /\.([^.]+)$/.exec(name)?.[1].toLowerCase() || '';
+  const cat = categories.find((c) => ext && String(c.exts || '').toLowerCase().split(/[\s,;.]+/).includes(ext))
+    || categories.find((c) => c.key === 'Other');
+  const folder = String(cat?.folder || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/^[. ]+|[. ]+$/g, '');
+  return folder ? `${folder}/${name}` : null;
 }
 
 // The browser's own download bubble / "Save as" window is hidden while the app takes over downloads.
@@ -149,7 +170,11 @@ if (chrome.downloads.onDeterminingFilename) {
   // waits for suggest() — so a download the app takes is cancelled before anything shows up.
   chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
     takeOver(item, item.fileSize || item.totalBytes || 0)
-      .then((taken) => { if (!taken) suggest(); })
+      .then(async (taken) => {
+        if (taken) return;
+        const filename = await sortedName(item).catch(() => null);
+        if (filename) suggest({ filename, conflictAction: 'uniquify' }); else suggest();
+      })
       .catch(() => suggest());
     return true; // suggest() is called asynchronously
   });
@@ -160,6 +185,7 @@ if (chrome.downloads.onDeterminingFilename) {
 
 // Right-click a link -> "Download Manager ile indir"
 chrome.runtime.onInstalled.addListener(() => {
+  ready();
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'dm-link', title: 'Download Manager ile indir', contexts: ['link', 'video', 'audio', 'image'] });
     chrome.contextMenus.create({

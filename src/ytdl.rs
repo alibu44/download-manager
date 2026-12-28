@@ -107,7 +107,27 @@ async fn kill_tree(pid: Option<u32>) {
     }
 }
 
+/// YouTube now and then refuses the media address it has just handed out (HTTP 403): asking for a fresh one helps.
+const RETRIES_403: u32 = 2;
+
 pub async fn run(m: &Arc<Manager>, id: &str, stop: &CancellationToken) -> Result<(), DlErr> {
+    let mut left = RETRIES_403;
+    loop {
+        match attempt(m, id, stop).await {
+            Err(DlErr::Fail(e)) if left > 0 && e.contains("403") => {
+                left -= 1;
+                m.with(id, |x| { x.status = "starting".into(); x.speed = 0; x.eta = None; });
+                tokio::select! {
+                    _ = stop.cancelled() => return Err(DlErr::Stopped),
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                }
+            }
+            r => return r,
+        }
+    }
+}
+
+async fn attempt(m: &Arc<Manager>, id: &str, stop: &CancellationToken) -> Result<(), DlErr> {
     let it = m.get(id).ok_or_else(|| DlErr::Fail("removed".into()))?;
     let fmt = it.format.clone().unwrap_or(Value::Null);
     let audio = fmt["merge"].is_null() && fmt["height"].as_u64() == Some(0) && it.format_label.contains("ses");
@@ -122,8 +142,12 @@ pub async fn run(m: &Arc<Manager>, id: &str, stop: &CancellationToken) -> Result
     cmd.args(["--newline", "--no-colors", "--progress", "--continue", "-N", "8",
               "--progress-template", "download:DMP|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
               "--print", "post_process:DMM|", "--print", "after_move:DMF|%(filepath)s"]);
-    cmd.arg("--user-agent").arg(it.headers.get("User-Agent").map(String::as_str).unwrap_or(DEFAULT_UA));
-    if !it.referer.is_empty() && !crate::engine::is_video_page(&it.url) { cmd.arg("--referer").arg(&it.referer); }
+    // On the known video sites yt-dlp must keep its own identity: the media address YouTube gives out is tied to
+    // the client that asked for it, and fetching it with the browser's User-Agent ends in "HTTP Error 403".
+    if !crate::engine::is_video_page(&it.url) {
+        cmd.arg("--user-agent").arg(it.headers.get("User-Agent").map(String::as_str).unwrap_or(DEFAULT_UA));
+        if !it.referer.is_empty() { cmd.arg("--referer").arg(&it.referer); }
+    }
     cmd.arg(&it.url).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| DlErr::Fail(format!("yt-dlp could not be started: {e}")))?;
     let pid = child.id();

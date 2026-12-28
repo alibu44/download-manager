@@ -1,6 +1,6 @@
 ﻿; Inno Setup script: ISCC.exe installer\setup.iss  (run from the project root after `cargo build --release`)
 #define AppName "Download Manager"
-#define AppVersion "2.4.0"
+#define AppVersion "2.5.0"
 #define AppExe "DownloadManager.exe"
 
 [Setup]
@@ -49,8 +49,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DownloadManager"; ValueData: """{app}\{#AppExe}"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\KURULUM.txt"; Description: "Tarayıcı eklentisi kurulum adımlarını göster"; Flags: shellexec postinstall skipifsilent
+; The app opens its browser extension guide (three short animations, a button per installed browser).
+Filename: "{app}\{#AppExe}"; Parameters: "--ext-guide"; Description: "{#AppName} uygulamasını başlat ve tarayıcı eklentisi kurulum rehberini aç"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM {#AppExe} /F"; Flags: runhidden; RunOnceId: "StopApp"

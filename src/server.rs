@@ -17,7 +17,41 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXTENSION_ID: &str = "mgbbnbmokfiogmbbaobakhmfgmcagfbe";
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
+const PROGRESS_HTML: &str = include_str!("../ui/progress.html");
 const SEARCH_JS: &str = include_str!("../ui/search.js");
+// The three small animations of the extension set-up guide (drawn by tools/rehber_gif.py).
+const GUIDE_GIFS: [&[u8]; 4] = [include_bytes!("../ui/guide/adim1.gif"), include_bytes!("../ui/guide/adim2.gif"),
+                                include_bytes!("../ui/guide/adim3.gif"), include_bytes!("../ui/guide/adim4.gif")];
+
+/// Browsers the guide can open: (key, name, address of the extensions page, places the exe may be).
+/// The page cannot be opened for the user: Chromium ignores chrome:// addresses given on the command line
+/// (tried with Brave: a new tab opens instead), so the guide shows the way through the menu.
+/// Opera and Vivaldi accept chrome://extensions typed into the address bar as well.
+const BROWSERS: [(&str, &str, &str, &[(&str, &str)]); 5] = [
+    ("chrome", "Google Chrome", "chrome://extensions/", &[("ProgramFiles", r"Google\Chrome\Application\chrome.exe"),
+        ("ProgramFiles(x86)", r"Google\Chrome\Application\chrome.exe"), ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe")]),
+    ("brave", "Brave", "brave://extensions/", &[("ProgramFiles", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ("ProgramFiles(x86)", r"BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ("LOCALAPPDATA", r"BraveSoftware\Brave-Browser\Application\brave.exe")]),
+    ("edge", "Microsoft Edge", "edge://extensions/", &[("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"),
+        ("ProgramFiles", r"Microsoft\Edge\Application\msedge.exe")]),
+    ("opera", "Opera", "opera://extensions", &[("LOCALAPPDATA", r"Programs\Opera\opera.exe"), ("ProgramFiles", r"Opera\opera.exe")]),
+    ("vivaldi", "Vivaldi", "vivaldi://extensions", &[("LOCALAPPDATA", r"Vivaldi\Application\vivaldi.exe"),
+        ("ProgramFiles", r"Vivaldi\Application\vivaldi.exe")]),
+];
+
+fn browser_exe(places: &[(&str, &str)]) -> Option<std::path::PathBuf> {
+    places.iter().filter_map(|(var, rel)| std::env::var_os(var).map(|b| std::path::PathBuf::from(b).join(rel))).find(|p| p.is_file())
+}
+
+/// The folder the browser loads the extension from: next to the exe (installed), else the project's (dev build).
+fn extension_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors().skip(1).take(4).map(|d| d.join("extension")).find(|d| d.join("manifest.json").is_file())
+}
+
+/// Left behind the first time our extension talks to the app: the guide then knows it is installed.
+fn ext_marker() -> std::path::PathBuf { crate::engine::app_dir().join("extension_seen") }
 
 pub type Callback = Arc<dyn Fn() + Send + Sync>;
 
@@ -27,8 +61,39 @@ pub struct AppState {
     pub on_show: Callback,
     pub on_quit: Callback,
     pub on_settings: Callback,
+    /// A captured download waits for the user's answer: shows the window until it is answered.
+    pub on_ask: Callback,
+    pub on_answered: Callback,
+    /// Opens the progress window of a download.
+    pub on_progress: Arc<dyn Fn(String) + Send + Sync>,
     /// Origin of an extension waiting for the user to allow it.
     pub pending_pair: Arc<std::sync::Mutex<Option<String>>>,
+    /// When (unix seconds) an allowed extension last talked to us; 0 = not since this start.
+    pub ext_seen: Arc<std::sync::atomic::AtomicU64>,
+    /// Started by the installer: the window opens the extension guide once.
+    pub show_guide: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl AppState {
+    fn waiting(&self) -> bool { self.manager.any_status("confirm") }
+
+    /// After a download was added: ask about it, or show its progress window if it is already running.
+    fn present(&self, id: &str, b: &Value) {
+        let asked = b["show"].as_bool() == Some(true) || b["ask"].as_bool() == Some(true);
+        match self.manager.get(id).map(|i| i.status).as_deref() {
+            Some("confirm") => (self.on_ask)(),
+            Some("paused" | "complete") | None => if asked { (self.on_show)(); },
+            _ if b["quiet"].as_bool() == Some(true) => {}
+            _ => if !self.progress(id) && asked { (self.on_show)(); },
+        }
+    }
+
+    /// Opens the progress window if the user wants one per download.
+    fn progress(&self, id: &str) -> bool {
+        let on = self.manager.settings().progress_window;
+        if on { (self.on_progress)(id.to_owned()); }
+        on
+    }
 }
 
 fn host_ok(h: &HeaderMap) -> bool {
@@ -74,6 +139,21 @@ async fn api_get(State(st): State<AppState>, Path(name): Path<String>, h: Header
         "pairing" => reply(StatusCode::OK, json!({ "origin": *st.pending_pair.lock().unwrap() })),
         "theme" => reply(StatusCode::OK, crate::sys::theme()),
         "torrentstatus" => reply(StatusCode::OK, st.manager.torrent_status()),
+        "extguide" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let seen = st.ext_seen.load(Relaxed);
+            let browsers: Vec<Value> = BROWSERS.iter().filter(|b| browser_exe(b.3).is_some())
+                .map(|b| json!({ "key": b.0, "name": b.1, "page": b.2.trim_end_matches('/') })).collect();
+            reply(StatusCode::OK, json!({
+                "browsers": browsers,
+                "path": extension_dir().map(|p| p.to_string_lossy().into_owned()),
+                // Talked to us in the last two minutes (the extension checks in every minute).
+                "connected": seen != 0 && now.saturating_sub(seen) < 130,
+                "everConnected": seen != 0 || ext_marker().exists(),
+                "auto": st.show_guide.swap(false, Relaxed),
+            }))
+        }
         _ => reply(StatusCode::NOT_FOUND, json!({ "error": "not found" })),
     }
 }
@@ -83,6 +163,12 @@ async fn api_post(State(st): State<AppState>, Path(name): Path<String>, h: Heade
     // other web pages cannot forge the Origin header.
     if !host_ok(&h) { return reply(StatusCode::FORBIDDEN, json!({ "error": "forbidden" })); }
     let who = caller(&h, &st.manager);
+    if who == Caller::Extension {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if st.ext_seen.swap(now, std::sync::atomic::Ordering::Relaxed) == 0 && !ext_marker().exists() {
+            let _ = std::fs::write(ext_marker(), b"1");
+        }
+    }
     if name == "pair" {
         return match who {
             Caller::App | Caller::Extension => reply(StatusCode::OK, json!({ "paired": true })),
@@ -99,7 +185,7 @@ async fn api_post(State(st): State<AppState>, Path(name): Path<String>, h: Heade
     // an extension must not be able to approve its own downloads or pairing.
     if who != Caller::App && matches!(name.as_str(), "confirm" | "pairok" | "settings" | "choosefolder" | "quit" | "open" | "openwith"
         | "properties" | "rename" | "move" | "organize" | "redownload" | "opendata" | "opencat" | "remove" | "removecompleted"
-        | "torrentinfo" | "torrentconfirm" | "torrentfiles" | "torrenttrackers" | "torrentoptions") {
+        | "torrentinfo" | "torrentconfirm" | "torrentfiles" | "torrenttrackers" | "torrentoptions" | "extguideopen" | "extguideshow" | "progress" | "item" | "updatetrackers") {
         return reply(StatusCode::FORBIDDEN, json!({ "error": "forbidden" }));
     }
     let mut b: Value = if body.is_empty() { json!({}) } else {
@@ -111,6 +197,11 @@ async fn api_post(State(st): State<AppState>, Path(name): Path<String>, h: Heade
     // Nothing a browser hands over starts without the confirmation dialog, whatever the extension sent.
     if who == Caller::Extension && ((name == "add" && b["format"].is_null()) || name == "torrentadd") {
         if let Some(o) = b.as_object_mut() { o.insert("ask".into(), json!(true)); }
+    }
+    // The extension asks for the window right after handing over a torrent: that is still the question's window.
+    if who == Caller::Extension && name == "show" && st.waiting() {
+        (st.on_ask)();
+        return reply(StatusCode::OK, json!({ "ok": true }));
     }
     match route(&st, &name, &b).await {
         Ok(v) => reply(StatusCode::OK, v),
@@ -140,16 +231,24 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
                 parent_page: s("parentPage"), format, title: b["title"].as_str().map(str::to_owned),
                 ask: b["ask"].as_bool() == Some(true), size: b["size"].as_u64().unwrap_or(0),
             })?;
-            if b["show"].as_bool() == Some(true) || b["ask"].as_bool() == Some(true) { (st.on_show)(); }
+            st.present(&id, b);
             Ok(json!({ "id": id }))
         }
         "torrentadd" => {
             let id = m.torrent_add(b).await?;
-            if b["ask"].as_bool() == Some(true) || b["show"].as_bool() == Some(true) { (st.on_show)(); }
+            st.present(&id, b);
             Ok(json!({ "id": id }))
         }
+        "item" => m.detail(&s("id")).ok_or_else(|| "İndirme bulunamadı".into()),
+        "progress" => { (st.on_progress)(s("id")); Ok(json!({ "ok": true })) }
+        "updatetrackers" => Ok(json!({ "count": m.update_trackers().await? })),
         "torrentinfo" => m.torrent_info(b).await,
-        "torrentconfirm" => { m.torrent_confirm(b)?; Ok(json!({ "ok": true })) }
+        "torrentconfirm" => {
+            m.torrent_confirm(b)?;
+            if b["start"].as_bool() == Some(true) { st.progress(&s("id")); }
+            (st.on_answered)();
+            Ok(json!({ "ok": true }))
+        }
         "torrentfiles" => { m.torrent_files(b).await?; Ok(json!({ "ok": true })) }
         "torrenttrackers" => { m.torrent_trackers(b).await?; Ok(json!({ "ok": true })) }
         "torrentoptions" => { m.torrent_options(b)?; Ok(json!({ "ok": true })) }
@@ -160,6 +259,8 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
         }
         "confirm" => {
             m.confirm(&s("id"), &s("fileName"), &s("folder"), b["start"].as_bool() == Some(true));
+            if b["start"].as_bool() == Some(true) { st.progress(&s("id")); }
+            (st.on_answered)();
             Ok(json!({ "ok": true }))
         }
         "formats" => {
@@ -168,12 +269,20 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
             crate::ytdl::formats(&url).await
         }
         "isvideo" => Ok(json!({ "video": is_video_page(&s("url")) })),
-        "resume" => { for i in ids(b) { m.resume(&i); } Ok(json!({ "ok": true })) }
+        "resume" => {
+            let all = ids(b);
+            for i in &all { m.resume(i); }
+            // One download was started by hand; resuming many must not cover the screen with windows.
+            if let [one] = all.as_slice() { if m.get(one).is_some_and(|i| i.status != "complete") { st.progress(one); } }
+            Ok(json!({ "ok": true }))
+        }
         "stop" => { for i in ids(b) { m.stop(&i); } Ok(json!({ "ok": true })) }
         "stopall" => { m.stop_all(); Ok(json!({ "ok": true })) }
         "remove" => {
             let del = b["deleteFile"].as_bool() == Some(true);
+            let waiting = st.waiting();
             for i in ids(b) { m.remove(&i, del).await; }
+            if waiting { (st.on_answered)(); }
             Ok(json!({ "ok": true }))
         }
         "removecompleted" => { m.remove_completed(); Ok(json!({ "ok": true })) }
@@ -215,7 +324,12 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
             Ok(json!({ "moved": moved }))
         }
         "organize" => Ok(json!({ "moved": m.organize_completed() })),
-        "redownload" => { for i in ids(b) { m.redownload(&i); } Ok(json!({ "ok": true })) }
+        "redownload" => {
+            let all = ids(b);
+            for i in &all { m.redownload(i); }
+            if let [one] = all.as_slice() { st.progress(one); }
+            Ok(json!({ "ok": true }))
+        }
         "resumeall" => {
             let all: Vec<String> = m.list().iter().filter(|v| matches!(v["status"].as_str(), Some("paused" | "error")))
                 .filter_map(|v| v["id"].as_str().map(str::to_owned)).collect();
@@ -247,6 +361,20 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
             Ok(json!({ "folder": f.map(|h| h.path().to_string_lossy().into_owned()) }))
         }
         "show" => { (st.on_show)(); Ok(json!({ "ok": true })) }
+        // The guide's "open <browser>" button: starts the browser (a new window or tab).
+        "extguideopen" => {
+            let key = s("browser");
+            let b = BROWSERS.iter().find(|b| b.0 == key).ok_or("Bilinmeyen tarayıcı")?;
+            let exe = browser_exe(b.3).ok_or("Tarayıcı bu bilgisayarda bulunamadı")?;
+            std::process::Command::new(exe).spawn().map_err(|e| format!("Tarayıcı açılamadı: {e}"))?;
+            Ok(json!({ "ok": true }))
+        }
+        // A second start with --ext-guide (the installer) asks the running app to show the guide.
+        "extguideshow" => {
+            st.show_guide.store(true, std::sync::atomic::Ordering::Relaxed);
+            (st.on_show)();
+            Ok(json!({ "ok": true }))
+        }
         "quit" => { (st.on_quit)(); Ok(json!({ "ok": true })) }
         _ => Err("unknown endpoint".into()),
     }
@@ -254,9 +382,14 @@ async fn route(st: &AppState, name: &str, b: &Value) -> Result<Value, String> {
 
 async fn static_file(uri: Uri, h: HeaderMap) -> Response {
     if !host_ok(&h) { return reply(StatusCode::FORBIDDEN, json!({ "error": "forbidden" })); }
-    let (ctype, body) = match uri.path() {
-        "/" | "/index.html" => ("text/html; charset=utf-8", INDEX_HTML),
-        "/search.js" => ("text/javascript; charset=utf-8", SEARCH_JS),
+    let (ctype, body): (&str, &'static [u8]) = match uri.path() {
+        "/" | "/index.html" => ("text/html; charset=utf-8", INDEX_HTML.as_bytes()),
+        "/progress.html" => ("text/html; charset=utf-8", PROGRESS_HTML.as_bytes()),
+        "/search.js" => ("text/javascript; charset=utf-8", SEARCH_JS.as_bytes()),
+        "/guide/adim1.gif" => ("image/gif", GUIDE_GIFS[0]),
+        "/guide/adim2.gif" => ("image/gif", GUIDE_GIFS[1]),
+        "/guide/adim3.gif" => ("image/gif", GUIDE_GIFS[2]),
+        "/guide/adim4.gif" => ("image/gif", GUIDE_GIFS[3]),
         _ => return reply(StatusCode::NOT_FOUND, json!({ "error": "not found" })),
     };
     ([(header::CONTENT_TYPE, ctype), (header::CACHE_CONTROL, "no-store")], body).into_response()

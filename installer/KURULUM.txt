@@ -1,4 +1,4 @@
-DOWNLOAD MANAGER 2.0 - TARAYICI EKLENTISI KURULUMU
+DOWNLOAD MANAGER - TARAYICI EKLENTISI KURULUMU
 ===================================================
 
 Uygulama kuruldu. Tarayici indirmelerinin yakalanmasi icin eklentiyi bir kez elle yuklemeniz gerekir
@@ -23,6 +23,9 @@ NELER YAPAR?
 - Medya yakalayici: Sayfanin yukledigi video/ses dosyalari ve HLS/DASH akislari eklenti simgesinde listelenir.
 - Adres yenileme: Yarim kalan bir indirmenin baglantisi gecersiz olduysa indirmeye sag tiklayip
   "Indirme adresini yenile"yi secin; kaynak sayfa acilir, indirmeyi yeniden baslatinca kaldigi yerden devam eder.
+- Indirme penceresi: Baslatilan her indirme kendi penceresinde gorunur; bitince "Ac / Klasoru ac" secenekleri cikar.
+  Kapatmak indirmeyi durdurmaz. Secenekler > Genel'den kapatilabilir.
+- Listede tamamlanan dosyaya cift tiklayinca dosya acilir.
 - Kuyruk ve hiz siniri: Secenekler'den ayni anda kac indirme calisacagini ve toplam hiz sinirini ayarlayin.
 - Torrent: Eklenti guncellendikten sonra magnet baglantilarina ve .torrent dosyalarina tiklayinca Download Manager
   torrent penceresi acilir. Guncelleme sonrasi eklentiyi chrome://extensions (Edge'de edge://extensions)

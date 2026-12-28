@@ -1,7 +1,7 @@
 # Download Manager
 
-Rust ile yazılmış, IDM tarzı indirme yöneticisi: dinamik parçalı HTTP indirme, tarayıcı eklentisiyle
-indirme ve video yakalama, yt-dlp ile video indirme.
+Rust ile yazılmış, IDM ve qBittorrent tarzı indirme yöneticisi: dinamik parçalı HTTP indirme, torrent / magnet,
+tarayıcı eklentisiyle indirme ve video yakalama, yt-dlp ile video indirme.
 
 ## Özellikler
 
@@ -11,6 +11,11 @@ indirme ve video yakalama, yt-dlp ile video indirme.
   değişmiş bir dosyanın eskisiyle birleştirilmesi engellenir.
 - **Adres yenileme:** süresi dolan bağlantı yeniden yakalanınca yarım kalan indirme kaldığı yerden sürer.
 - **İndirme onayı:** tarayıcıdan yakalanan indirme başlamadan önce ad, klasör ve boyut gösterilir.
+- **İndirme penceresi:** başlatılan her indirme kendi küçük penceresinde görünür (durum, hız, kalan süre, bağlantı
+  parçaları; torrentte eşler, oran, dosyalar ve trackerlar). Bitince "Aç / Klasörü aç" penceresine dönüşür.
+- **Torrent / magnet:** dosya seçimi, sıralı indirme, tracker ekleme, DHT, UPnP. Çalışan tracker listesi her gün
+  güncellenir. Torrent bitince durur; paylaşım oranı ayarlardan açılabilir.
+- **Klasörlere ayırma:** tamamlanan dosyalar türüne göre Video, Müzik, Belgeler… klasörlerine gider.
 - **Kuyruk ve hız sınırı.**
 - **Tarayıcı eklentisi (Chrome / Edge):** indirmeleri uygulamaya aktarır, sayfaların yüklediği video/ses
   dosyalarını ve HLS/DASH akışlarını listeler, videoların üzerinde "Bu videoyu indir" düğmesi gösterir.
@@ -41,6 +46,7 @@ denenmiştir.
 | Yol | İçerik |
 |---|---|
 | `src/engine.rs` | Parçalı indirme motoru, kuyruk, hız sınırı, kalıcı durum |
+| `src/torrent.rs` | Torrent motoru (librqbit), tracker listesi |
 | `src/ytdl.rs` | yt-dlp ile video biçimleri ve indirme |
 | `src/server.rs` | Yerel HTTP API (`127.0.0.1:52931`) |
 | `src/main.rs` | Pencere (WebView2), sistem tepsisi |

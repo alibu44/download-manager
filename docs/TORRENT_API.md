@@ -55,7 +55,9 @@ penceresini açar (`torrentinfo {id}` → dosya listesi → `torrentconfirm`), i
 | `torrentDht` | bool | true | DHT |
 | `torrentUpnp` | bool | true | UPnP port yönlendirme |
 | `torrentUpLimit` | u64 KB/s | 0 | yükleme sınırı (0 = sınırsız) |
-| `seedRatio` | f64 | 1.0 | bu orana ulaşınca paylaşımı durdur (0 = bitince hemen durdur, -1 = sınırsız) |
+| `seedRatio` | f64 | 0 | bu orana ulaşınca paylaşımı durdur (0 = bitince hemen durdur, -1 = sınırsız) |
+| `updateTrackers` | bool | true | çalışan tracker listesini günde bir internetten al |
+| `torrentPeers` | u32 | 300 | torrent başına en çok eş |
 | `extraTrackers` | string (satır başına bir) | birkaç genel tracker | her torrente eklenecek trackerlar |
 | `autoExtraTrackers` | bool | true | yukarıdakileri otomatik ekle |
 | `torrentFolder` | string | "" | boşsa ana klasör + "Torrentler" kategorisi |
@@ -99,7 +101,9 @@ Yukarıdaki alanların hepsi aynen uygulandı; aşağıdakiler ek bilgi ya da be
   indirilmiş parçalar korunur.
 - `torrentoptions { sequential }` gerçekten uygulanır: ilk bitmemiş seçili dosyanın ilk eksik parçasından itibaren
   ~32 MB öncelikli indirilir (librqbit akış önceliği).
-- Ek uç `GET /api/torrentstatus` → `{ running, port, dht, upnp, error }` (motor yalnızca ilk torrentte açılır).
+- Ek uç `GET /api/torrentstatus` → `{ running, port, dht, upnp, error, listTrackers, listAge }` (motor yalnızca ilk torrentte açılır).
+- Ek uç `POST /api/updatetrackers` → `{ count }`: tracker listesini (ngosang/trackerslist, `trackers_best.txt`) hemen alır.
+- `POST /api/item {id}` → tek öğe (HTTP için `parts` ile); `POST /api/progress {id}` → indirme penceresini açar.
 
 **Ayarlar**
 - `torrentPort`/`torrentDht`/`torrentUpnp` değişince motor yeniden başlatılır (torrentler sürer). Port doluysa
